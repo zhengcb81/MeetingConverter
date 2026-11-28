@@ -82,26 +82,36 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from core.diagnostic_storage import append_jsonl
 from core.feedback_runtime import (
     ADAPTER_VERSION,
-    FEEDBACK_ATTEMPT_ID_ENV as FEEDBACK_ATTEMPT_ID_ENV,
     FEEDBACK_DIR_ENV,
     FEEDBACK_OUT_ENV,
-    FEEDBACK_RUN_ID_ENV as FEEDBACK_RUN_ID_ENV,
-    FEEDBACK_STATE_ROOT_ENV as FEEDBACK_STATE_ROOT_ENV,
     cause_types,
-    default_state_root as default_state_root,
     describe_error,
     feedback_io_path,
     resolve_run_identity,
     resolve_state_root,
     safe_identity,
 )
+from core.feedback_runtime import (
+    FEEDBACK_ATTEMPT_ID_ENV as FEEDBACK_ATTEMPT_ID_ENV,
+)
+from core.feedback_runtime import (
+    FEEDBACK_RUN_ID_ENV as FEEDBACK_RUN_ID_ENV,
+)
+from core.feedback_runtime import (
+    FEEDBACK_STATE_ROOT_ENV as FEEDBACK_STATE_ROOT_ENV,
+)
+from core.feedback_runtime import (
+    default_state_root as default_state_root,
+)
 from core.local_diagnostics import record_event, record_failure
-from core.output import WrittenOutput
+
+if TYPE_CHECKING:
+    from core.output import WrittenOutput
 
 logger = logging.getLogger(__name__)
 

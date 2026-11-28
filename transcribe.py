@@ -22,6 +22,12 @@ import logging
 import sys
 from pathlib import Path
 
+if __name__ == "__main__":
+    from core.transcribe_entry import run_transcribe
+
+    raise SystemExit(run_transcribe())
+
+
 from company import extract_company_from_filename, get_company_context, get_corrections
 from config import load_config, normalize_config
 from core.batch import get_audio_files, run_batch
@@ -30,15 +36,13 @@ from core.feedback import (
     STARTUP_INITIALIZATION_FAILED,
     STARTUP_LOCAL_IO_FAILED,
     STARTUP_REQUEST_REJECTED,
-    begin_startup,
 )
 from core.local_diagnostics import (
     DiagnosticArgumentParser,
     DiagnosticFormatter,
-    cli_diagnostics,
-    record_event,
     record_failure,
 )
+from core.transcribe_entry import run_transcribe
 from engines.factory import create_engine
 from exceptions import ConfigError
 from translator import Translator
@@ -60,28 +64,12 @@ FINANCIAL_PROMPT_MIXED = (
 )
 
 
-def main():
-    """普通入口：身份先于参数解析建立；启动失败按阶段记录，退出码保持原口径。"""
-    with cli_diagnostics("transcribe"):
-        startup = begin_startup()
-        record_event("command", "started", step_id=startup.step_id)
-        try:
-            result = _run(startup)
-        except SystemExit as exc:
-            record_event("command", "exited", step_id=startup.step_id,
-                         exit_code=exc.code if type(exc.code) is int else None)
-            raise
-        except Exception as exc:
-            record_failure("command", exc)
-            raise
-        else:
-            record_event("command", "exited", step_id=startup.step_id, exit_code=result)
-            return result
-        finally:
-            startup.finalize()
+def main() -> int:
+    """Run the transcribe command under its original owner."""
+    return run_transcribe(run_transcription)
 
 
-def _run(startup) -> int:
+def run_transcription(startup) -> int:
     parser = DiagnosticArgumentParser(
         description="MeetingConverter v2 - 音频转文字+翻译"
     )
@@ -279,7 +267,3 @@ def _run(startup) -> int:
         engine_choice=engine_choice,
     )
     return exit_code
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

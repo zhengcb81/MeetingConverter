@@ -31,7 +31,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 _IMPLEMENTATION_FILES = (
     "core/diagnostic_storage.py", "core/feedback.py", "core/feedback_runtime.py",
     "core/local_diagnostics.py", "core/pipeline.py", "core/provider_exchange.py",
-    "engines/mimo.py", "feedback_owner.py", "transcribe.py", "translator.py",
+    "core/transcribe_entry.py", "engines/mimo.py", "feedback_owner.py", "transcribe.py", "translator.py",
 )
 _ROTATE_BYTES = 1024 * 1024
 

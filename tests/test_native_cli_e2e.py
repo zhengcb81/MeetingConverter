@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import threading
 import wave
@@ -89,6 +90,64 @@ def _transcribe(tmp_path, endpoint, *, audio_valid=True, config_kind="valid"):
 
 
 @pytest.mark.e2e_offline
+def test_missing_installed_batch_module_is_an_original_transcribe_startup_failure(tmp_path):
+    healthy_root = tmp_path / "help"
+    healthy_root.mkdir()
+    healthy = _command(healthy_root, "transcribe.py", "--help")
+    assert healthy.returncode == 0 and "usage:" in healthy.stdout
+
+    package = tmp_path / "partial-install"
+    package.mkdir()
+    for source in REPO.glob("*.py"):
+        shutil.copyfile(source, package / source.name)
+    shutil.copytree(
+        REPO / "core", package / "core", ignore=shutil.ignore_patterns("batch.py", "__pycache__")
+    )
+    shutil.copytree(REPO / "engines", package / "engines", ignore=shutil.ignore_patterns("__pycache__"))
+    state = tmp_path / "state"
+    projection = tmp_path / "feedback.jsonl"
+    env = fixture_environment()
+    env.update(
+        RESEARCH_FEEDBACK_OUT=str(projection),
+        RESEARCH_FEEDBACK_STATE_ROOT=str(state),
+        RESEARCH_FEEDBACK_RUN_ID="mc-owner-original",
+        RESEARCH_FEEDBACK_ATTEMPT_ID="mc-startup-attempt",
+    )
+    sensitive = "tvly-mc-syntheticstartup123"
+    failed = run_child(
+        [sys.executable, "-B", str(package / "transcribe.py"), "--help", "--prompt", sensitive],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        timeout=15,
+    )
+    assert failed.returncode == 1 and failed.stdout == b""
+    assert projection.is_file(), "actual startup failed before publishing its owned outcome"
+    rows = [json.loads(line) for line in projection.read_bytes().splitlines()]
+    outcome = _one_check(rows, "startup-outcome")
+    assert outcome["actual"] == "initialization_failed"
+    assert (outcome["run_id"], outcome["attempt_id"]) == ("mc-owner-original", "mc-startup-attempt")
+    assert not any(str(row.get("step_id", "")).startswith("meeting-operation/") for row in rows)
+    native_log = state / "logs" / "transcribe.jsonl"
+    journal = native_log.read_bytes()
+    events = [json.loads(line) for line in journal.splitlines()]
+    error, = [row for row in events if row["stage"] == "initialize" and row["phase"] == "error"]
+    assert (error["run_id"], error["attempt_id"], error["step_id"]) == (
+        outcome["run_id"], outcome["attempt_id"], outcome["step_id"],
+    )
+    assert error["error_type"] == "ModuleNotFoundError"
+    assert any(frame.startswith("transcribe.py:") for frame in error["frames"])
+    assert len([row for row in events if row["stage"] == "command" and row["phase"] == "started"]) == 1
+    assert b"Traceback" not in failed.stderr and sensitive.encode() not in failed.stderr + journal
+    assert not (tmp_path / "output").exists()
+
+    recovered = _cold_reconcile(tmp_path, outcome)
+    assert recovered["state"] == "done"
+    assert recovered["result"]["step_id"] == outcome["step_id"]
+    assert native_log.read_bytes() == journal
+    assert not (tmp_path / "owner.sqlite").exists()
+
+
 def test_transcribe_cli_applies_overrides_to_an_explicit_config(tmp_path, provider):
     endpoint, calls = provider
     result = _transcribe(tmp_path, endpoint)
