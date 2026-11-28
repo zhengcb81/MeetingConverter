@@ -184,7 +184,8 @@ def test_legacy_credentials_can_be_cold_read_without_restoring_secret_requests(r
 
 
 @pytest.mark.e2e_offline
-def test_native_argument_error_redacts_credentials_and_keeps_argv_exit(tmp_path):
+@pytest.mark.parametrize("form", ("raw_arguments", "quoted_choice"))
+def test_native_argument_error_redacts_credentials_and_keeps_argv_exit(tmp_path, form):
     secrets = ("synthetic-basic-secret", "synthetic-folded-secret", "synthetic-userinfo-secret",
                "ghp_" + "a" * 24, "synthetic-folded-continuation")
     supplied = [
@@ -194,13 +195,14 @@ def test_native_argument_error_redacts_credentials_and_keeps_argv_exit(tmp_path)
         secrets[3],
     ]
     env = {**fixture_environment(), "RESEARCH_FEEDBACK_STATE_ROOT": str(tmp_path)}
+    raw = form == "raw_arguments"
+    args = ["reconcile", "--unrecognized", *supplied] if raw else [supplied[1]]
     process = run_child(
-        [sys.executable, "-B", str(CLI), "--db", str(tmp_path / "owner.sqlite"),
-         "reconcile", "--unrecognized", *supplied],
+        [sys.executable, "-B", str(CLI), "--db", str(tmp_path / "owner.sqlite"), *args],
         capture_output=True, env=env, cwd=tmp_path, timeout=15,
     )
     assert process.returncode == 2 and not process.stdout
-    assert b"unrecognized arguments" in process.stderr
+    assert (b"unrecognized arguments" if raw else b"invalid choice") in process.stderr
     assert b"Preserved error boundary" in process.stderr
     local = (tmp_path / "logs" / "feedback-owner.jsonl").read_bytes()
     for secret in secrets:

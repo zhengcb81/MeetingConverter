@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 import hashlib
 import os
 import re
@@ -20,21 +21,50 @@ FEEDBACK_ATTEMPT_ID_ENV = "RESEARCH_FEEDBACK_ATTEMPT_ID"
 
 _ROOT = Path(__file__).resolve().parents[1]
 _PROCESS_RUN_ID = "run-" + uuid.uuid4().hex[:12]
-_CREDENTIAL = re.compile(
+_AUTH_HEADER = re.compile(
     r"(?i)(\b(?:proxy-)?authorization[ \t]*:[\r\n \t]*(?:bearer|basic)[\r\n \t]+)\S+"
-    r"(?:(?:\r\n|[\r\n])[ \t]+[^\r\n]*)*"
-    r"|(?<=://)[^/@\s]+:[^/@\s]+(?=@)"
+    r"(?:[ \t]*(?:\r\n|[\r\n])[ \t]+[^\r\n]*)*"
+)
+_ESCAPED_LAYOUT = re.compile(r"\\([rnt])")
+_LAYOUT = {"r": "\r", "n": "\n", "t": "\t"}
+_CREDENTIAL = re.compile(
+    r"(?i)(?<=://)[^/@\s]+:[^/@\s]+(?=@)"
     r"|(?<![A-Za-z0-9])(?:sk-|tvly-|ghp_|AIza)[A-Za-z0-9_-]{12,}"
 )
 
 
+def _redact_authorization(text: str) -> str:
+    # Legacy stderr may quote an argv value, turning its whitespace into
+    # escapes. Match on a layout view, then change only the original secret.
+    parts = []
+    offsets = []
+    cursor = 0
+    for token in _ESCAPED_LAYOUT.finditer(text):
+        parts.extend((text[cursor:token.start()], _LAYOUT[token[1]]))
+        offsets.append(token.start() - len(offsets))
+        cursor = token.end()
+    if not offsets:
+        return _AUTH_HEADER.sub(r"\1[redacted]", text)
+    layout = "".join((*parts, text[cursor:]))
+    result = []
+    cursor = 0
+    for match in _AUTH_HEADER.finditer(layout):
+        start, end = match.end(1), match.end()
+        start += bisect_left(offsets, start)
+        end += bisect_left(offsets, end)
+        result.extend((text[cursor:start], "[redacted]"))
+        cursor = end
+    result.append(text[cursor:])
+    return "".join(result)
+
+
 def redact_diagnostic(text: str) -> str:
-    return _CREDENTIAL.sub(lambda found: (found[1] or "") + "[redacted]", text)
+    return _CREDENTIAL.sub("[redacted]", _redact_authorization(text))
 
 
 def safe_identity(identity: str) -> str:
     """Preserve ordinary coordinates and map credential-bearing ones deterministically."""
-    if not _CREDENTIAL.search(identity):
+    if redact_diagnostic(identity) == identity:
         return identity
     return "redacted-" + hashlib.sha256(identity.encode("utf-8", errors="surrogatepass")).hexdigest()
 
