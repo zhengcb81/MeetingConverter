@@ -20,32 +20,11 @@ from __future__ import annotations
 import json
 import logging
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
-if __name__ == "__main__":
-    from core.transcribe_entry import run_transcribe
-
-    raise SystemExit(run_transcribe())
-
-
-from company import extract_company_from_filename, get_company_context, get_corrections
-from config import load_config, normalize_config
-from core.batch import get_audio_files, run_batch
-from core.feedback import (
-    STARTUP_ACCEPTED,
-    STARTUP_INITIALIZATION_FAILED,
-    STARTUP_LOCAL_IO_FAILED,
-    STARTUP_REQUEST_REJECTED,
-)
-from core.local_diagnostics import (
-    DiagnosticArgumentParser,
-    DiagnosticFormatter,
-    record_failure,
-)
-from core.transcribe_entry import run_transcribe
-from engines.factory import create_engine
-from exceptions import ConfigError
-from translator import Translator
+from core.local_diagnostics import record_failure
+from core.transcribe_entry import execute_transcribe, fail_initialization, transcribe_startup
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +45,8 @@ FINANCIAL_PROMPT_MIXED = (
 
 def main() -> int:
     """Run the transcribe command under its original owner."""
-    return run_transcribe(run_transcription)
+    with transcribe_startup() as startup:
+        return execute_transcribe(startup, run_transcription)
 
 
 def run_transcription(startup) -> int:
@@ -267,3 +247,32 @@ def run_transcription(startup) -> int:
         engine_choice=engine_choice,
     )
     return exit_code
+
+# Imports stay at the composition root. A direct execution starts its original
+# receipt before imports which can fail. A normal library import stays inert.
+with transcribe_startup() if __name__ == "__main__" else nullcontext() as _startup:
+    try:
+        from company import extract_company_from_filename, get_company_context, get_corrections
+        from config import load_config, normalize_config
+        from core.batch import get_audio_files, run_batch
+        from core.feedback import (
+            STARTUP_ACCEPTED,
+            STARTUP_INITIALIZATION_FAILED,
+            STARTUP_LOCAL_IO_FAILED,
+            STARTUP_REQUEST_REJECTED,
+        )
+        from core.local_diagnostics import (
+            DiagnosticArgumentParser,
+            DiagnosticFormatter,
+        )
+        from engines.factory import create_engine
+        from exceptions import ConfigError
+        from translator import Translator
+    except Exception as error:
+        if _startup is None:
+            raise
+        record_failure("initialize", error, step_id=_startup.step_id)
+        raise SystemExit(fail_initialization(_startup, error)) from error
+
+    if _startup is not None:
+        raise SystemExit(execute_transcribe(_startup, run_transcription))
