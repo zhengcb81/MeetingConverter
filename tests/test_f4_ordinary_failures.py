@@ -304,6 +304,111 @@ def f4_root(tmp_path):
     return root
 
 
+def test_overlapping_hosted_startups_recover_each_original_in_its_own_scope(f4_root):
+    blocked = f4_root / "shared-inbox"
+    blocked.write_bytes(b"unavailable shared inbox")
+    config = f4_root / "broken-config.json"
+    config.write_text("{", encoding="utf-8")
+    child = r"""
+import json
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import sys
+from threading import Event, local
+
+import transcribe
+from core import transcribe_entry
+
+root = Path.cwd()
+config = root / "broken-config.json"
+sys.argv = ["transcribe.py", str(root / "audio.wav"), "--no-translate", "--config", str(config)]
+startup_for = transcribe_entry.begin_startup
+caller = local()
+a_ready, b_ready, a_finished = Event(), Event(), Event()
+steps = {}
+
+def coordinated_start():
+    label = caller.label
+    startup = startup_for({
+        "RESEARCH_FEEDBACK_RUN_ID": "original-shared-run",
+        "RESEARCH_FEEDBACK_ATTEMPT_ID": "original-shared-attempt",
+        "RESEARCH_FEEDBACK_DIR": str(root / "shared-inbox"),
+        "RESEARCH_FEEDBACK_STATE_ROOT": str(root / label),
+    })
+    steps[label] = startup.step_id
+    if label == "alpha":
+        a_ready.set()
+        assert b_ready.wait(8)
+    else:
+        b_ready.set()
+        assert a_finished.wait(8)
+    return startup
+
+transcribe_entry.begin_startup = coordinated_start
+
+def launch(label):
+    caller.label = label
+    try:
+        return transcribe.main()
+    finally:
+        if label == "alpha":
+            config.unlink()
+            a_finished.set()
+
+with ThreadPoolExecutor(max_workers=2) as executor:
+    first = executor.submit(launch, "alpha")
+    assert a_ready.wait(8)
+    second = executor.submit(launch, "beta")
+    assert [first.result(timeout=12), second.result(timeout=12)] == [1, 1]
+
+print(json.dumps(steps))
+"""
+    env = _child_env(f4_root, "default")
+    env["PYTHONPATH"] = str(REPO)
+    outcome = run_native([sys.executable, "-B", "-c", child], cwd=f4_root, env=env,
+                         capture_output=True, timeout=25)
+    assert outcome.returncode == 0, (outcome.stdout, outcome.stderr)
+    steps = json.loads(outcome.stdout)
+    assert steps["alpha"] != steps["beta"]
+    recoveries = [f4_root / name / "recovery" for name in ("alpha", "beta")]
+    terminals = {}
+    for recovery in recoveries:
+        for packet in recovery.glob("feedback-*.jsonl"):
+            if not packet.name.endswith(".details.jsonl"):
+                terminals.update((row["step_id"], row) for row in _read_jsonl(packet)
+                                 if row["check_id"] == "startup-outcome")
+    assert terminals[steps["alpha"]]["actual"] == "request_rejected"
+    assert terminals[steps["beta"]]["actual"] == "local_io_failed"
+
+    proofs = {}
+    for name, recovery in zip(("alpha", "beta"), recoveries):
+        request, _ = reconcile_request(terminals[steps[name]])
+        proofs[name] = call_owner(f4_root, f4_root / "reader.sqlite", f4_root / "unused.jsonl", "reconcile",
+                                  request, directories=(recovery,))
+    assert {name: proof["state"] for name, proof in proofs.items()} == {"alpha": "done", "beta": "done"}
+
+    for name, recovery, error_type in zip(("alpha", "beta"), recoveries, ("JSONDecodeError", "FileNotFoundError")):
+        step = steps[name]
+        result = proofs[name]["result"]
+        assert (result["step_id"], result["evidence_ref"]) == (step, terminals[step]["evidence_ref"])
+        assert result["cost_state"] == "unknown"
+        marker, = recovery.glob("feedback-*.ready")
+        packet = marker.with_suffix(".jsonl")
+        ready = json.loads(marker.read_bytes())
+        assert ready["step_ids"] == [step]
+        assert ready["observations_sha256"] == hashlib.sha256(packet.read_bytes()).hexdigest()
+        assert {(row["run_id"], row["attempt_id"]) for row in _read_jsonl(packet)} == {
+            ("original-shared-run", "original-shared-attempt"),
+        }
+        details = _read_jsonl(packet.with_name(packet.name + ".details.jsonl"))
+        failures = [error["error_type"] for row in details if row["step_id"] == step
+                    for error in row.get("errors", [])]
+        assert failures == [error_type]
+    assert blocked.read_bytes() == b"unavailable shared inbox"
+    assert engine_calls(f4_root) == 0
+    assert not (f4_root / "reader.sqlite").exists()
+
+
 # ── 原发生 1：启动失败四案（默认交付，冷读） ─────────────────────
 
 
@@ -738,9 +843,8 @@ class TestDirectStartDelivery:
 
     def test_finalize_without_published_observations_writes_no_ready(self, f4_root):
         """观察文件补投失败就不写 .ready：不留下指向不完整交付的确认标记。"""
-        from core.feedback import DeliveringRecorder, reset_state
+        from core.feedback import DeliveringRecorder
 
-        reset_state()
         observations = f4_root / "state" / "observations"
         recorder = DeliveringRecorder(observations, run_id="run-finalize", attempt_id="attempt-1")
         # 只让观察文件发布失败：门槛必须只认观察文件，明细成功不算数。
@@ -847,7 +951,7 @@ class TestDirectStartDelivery:
 
     def test_redelivery_with_the_recorded_identity_is_idempotent(self, f4_root):
         """已发但回告丢失：按记录过的交付身份补发，不重复登记原发生。"""
-        from core.feedback import DeliveringRecorder, reset_state
+        from core.feedback import DeliveringRecorder
 
         run_child(f4_root, "explicit-off")
         delivery = read_deliveries(f4_root, "default")[0]
@@ -855,7 +959,6 @@ class TestDirectStartDelivery:
         assert rows_before
         delivery_id = delivery["path"].stem[len("feedback-"):]
 
-        reset_state()
         recorder = DeliveringRecorder(
             delivery["path"].parent,
             run_id=rows_before[0]["run_id"],

@@ -80,6 +80,7 @@ import os
 import stat
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -496,10 +497,13 @@ class FeedbackRecorder:
         self._note_failure(kind)
 
 
-# ── 进程内 recorder ──────────────────────────────────────────────
+# ── 单次调用的回告交付 ─────────────────────────────────────────────
 
-_RECORDERS: Dict[Tuple[str, str, str], FeedbackRecorder] = {}
-_LAST_RECORDER: Optional[FeedbackRecorder] = None
+@dataclass(frozen=True)
+class FeedbackSession:
+    """Carry one original invocation's delivery into its file operations."""
+
+    recorder: Optional[FeedbackRecorder]
 
 
 def resolve_delivery_dir(environ: Optional[Mapping[str, str]] = None) -> Path:
@@ -681,7 +685,7 @@ class DeliveringRecorder(FeedbackRecorder):
 def recorder_from_env(
     environ: Optional[Mapping[str, str]] = None,
 ) -> Optional[FeedbackRecorder]:
-    """本进程的 recorder。
+    """为此调用建立独立的 recorder。
 
     宿主通过 ``RESEARCH_FEEDBACK_OUT`` 指定单次旁路文件时沿用既有单次文件
     模式（OUT 优先于一切）；否则默认交付到 owner 自有的持久收件目录
@@ -690,59 +694,26 @@ def recorder_from_env(
     ``RESEARCH_FEEDBACK_RUN_ID`` / ``RESEARCH_FEEDBACK_ATTEMPT_ID`` 提供。
     目的地不合法时返回 None：旁路永远不能让主任务失败。
     """
-    global _LAST_RECORDER
-
     env = os.environ if environ is None else environ
     run_id, attempt_id = resolve_run_identity(env)
 
     raw = env.get(FEEDBACK_OUT_ENV)
     if isinstance(raw, str) and raw.strip():
-        out = raw.strip()
-        key = (out, run_id, attempt_id)
-        recorder = _RECORDERS.get(key)
-        if recorder is None:
-            try:
-                recorder = FeedbackRecorder(out, run_id=run_id, attempt_id=attempt_id)
-            except Exception as exc:
-                # 目的地不合法（例如没有文件名的盘符）：旁路不可用，但主任务照常。
-                record_failure("feedback_destination", exc, notice=(logger, f"反馈旁路目的地不可用: {type(exc).__name__}"))
-                return None
-            _RECORDERS[key] = recorder
-        _LAST_RECORDER = recorder
-        return recorder
+        try:
+            return FeedbackRecorder(raw.strip(), run_id=run_id, attempt_id=attempt_id)
+        except Exception as exc:
+            # 目的地不合法（例如没有文件名的盘符）：旁路不可用，但主任务照常。
+            record_failure("feedback_destination", exc, notice=(logger, f"反馈旁路目的地不可用: {type(exc).__name__}"))
+            return None
 
     try:
-        delivery_dir = resolve_delivery_dir(env)
+        return DeliveringRecorder(
+            resolve_delivery_dir(env), run_id=run_id, attempt_id=attempt_id,
+            recovery_dir=resolve_state_root(env) / "recovery",
+        )
     except Exception as exc:
         record_failure("feedback_destination", exc, notice=(logger, f"反馈交付目录不可用: {type(exc).__name__}"))
         return None
-    key = ("delivery:" + str(delivery_dir), run_id, attempt_id)
-    recorder = _RECORDERS.get(key)
-    if recorder is None:
-        try:
-            recorder = DeliveringRecorder(
-                delivery_dir, run_id=run_id, attempt_id=attempt_id,
-                recovery_dir=resolve_state_root(env) / "recovery",
-            )
-        except Exception as exc:
-            record_failure("feedback_destination", exc, notice=(logger, f"反馈交付目录不可用: {type(exc).__name__}"))
-            return None
-        _RECORDERS[key] = recorder
-    _LAST_RECORDER = recorder
-    return recorder
-
-
-def current_recorder() -> Optional[FeedbackRecorder]:
-    """本进程最近一次的 recorder；没有启用旁路时为 None。"""
-    return _LAST_RECORDER
-
-
-def reset_state() -> None:
-    """清空进程内的 recorder 缓存（测试与独立重放使用）。"""
-    global _LAST_RECORDER
-
-    _RECORDERS.clear()
-    _LAST_RECORDER = None
 
 
 # ── 一次操作的投影 ───────────────────────────────────────────────
@@ -1286,6 +1257,7 @@ def begin_operation(
     translator_ready: bool = True,
     translator_error_type: Optional[str] = None,
     environ: Optional[Mapping[str, str]] = None,
+    session: Optional[FeedbackSession] = None,
 ) -> OperationFeedback:
     """开始一次转录操作的反馈投影。
 
@@ -1294,7 +1266,7 @@ def begin_operation(
     翻译意图（请求与否、翻译器是否真的可用）由调用边界显式传入。
     """
     try:
-        recorder = recorder_from_env(environ)
+        recorder = recorder_from_env(environ) if session is None else session.recorder
     except Exception as exc:  # 防御：投影永远不成为业务失败的原因
         record_failure("feedback_initialization", exc, notice=(logger, f"反馈旁路不可用: {type(exc).__name__}"))
         recorder = None
@@ -1326,7 +1298,7 @@ class StartupFeedback:
     """
 
     def __init__(self, recorder: Optional[FeedbackRecorder]) -> None:
-        self._recorder = recorder
+        self._session = FeedbackSession(recorder)
         self._finished = False
         hex_part = uuid.uuid4().hex[:12]
         self._step_id = f"mc-startup/{hex_part}"
@@ -1352,12 +1324,16 @@ class StartupFeedback:
         )
 
     @property
+    def session(self) -> FeedbackSession:
+        return self._session
+
+    @property
     def step_id(self) -> str:
         return self._step_id
 
     @property
     def enabled(self) -> bool:
-        return self._recorder is not None
+        return self._session.recorder is not None
 
     def record_outcome(
         self,
@@ -1378,7 +1354,7 @@ class StartupFeedback:
         确知未调用的边界写 ``invocations`` 的未发送事实；异常只保留脱敏的
         类别链与本仓相对代码位置。
         """
-        if self._recorder is None or self._finished:
+        if self._session.recorder is None or self._finished:
             return
         self._finished = True
         details: Dict[str, Any] = {
@@ -1404,7 +1380,7 @@ class StartupFeedback:
             details["translator_error_type"] = translator_error_type
         if engine_choice:
             details["engine"] = engine_choice
-        self._recorder.record(
+        self._session.recorder.record(
             step_id=self._step_id,
             check_id=CHECK_STARTUP_OUTCOME,
             expected=STARTUP_ACCEPTED,
@@ -1415,7 +1391,7 @@ class StartupFeedback:
 
     def finalize(self) -> None:
         """进程终局：交付模式补一次发布并写 ``.ready``；失败不影响业务。"""
-        recorder = self._recorder
+        recorder = self._session.recorder
         if recorder is None:
             return
         finalize = getattr(recorder, "finalize_delivery", None)

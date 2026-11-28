@@ -13,6 +13,7 @@ from core.feedback import (
     STAGE_OUTPUT,
     STAGE_TRANSCRIPTION,
     STAGE_TRANSLATION,
+    FeedbackSession,
     begin_operation,
 )
 from core.formatter import fmt_ts
@@ -105,6 +106,7 @@ def transcribe_one(
     translate_requested: Optional[bool] = None,
     translator_ready: Optional[bool] = None,
     translator_error_type: Optional[str] = None,
+    feedback_session: Optional[FeedbackSession] = None,
 ) -> Optional[dict]:
     """转写单个音频文件，返回结果摘要或 None（跳过时）。
 
@@ -147,6 +149,7 @@ def transcribe_one(
         translator_ready=translator_ready,
         translator_error_type=translator_error_type,
         force=force,
+        session=feedback_session,
     )
     feedback.start()
     identity = {"step_id": feedback.step_id, "input_id": feedback.input_id}

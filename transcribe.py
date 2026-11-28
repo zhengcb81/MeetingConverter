@@ -232,6 +232,7 @@ def run_transcription(startup) -> int:
         translate_requested=translate_requested,
         translator_ready=translator_ready,
         translator_error_type=translator_error_type,
+        feedback_session=startup.session,
     )
 
     exit_code = 1 if stats["failures"] > 0 else 0

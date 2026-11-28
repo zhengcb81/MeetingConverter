@@ -46,23 +46,6 @@ OLD_BILINGUAL = "旧对照内容-不应出现在本轮产物中\n"
 # ── 夹具 ─────────────────────────────────────────────────────────
 
 
-@pytest.fixture(autouse=True)
-def _fresh_feedback_state():
-    """每个用例从干净的旁路状态开始（进程内缓存的 recorder 也要清）。
-
-    基线提交还没有本仓反馈适配器时，这里安静跳过，让 RED 落在行为断言上
-    而不是落在 import 错误上。
-    """
-    try:
-        from core import feedback
-    except ImportError:
-        yield
-        return
-    feedback.reset_state()
-    yield
-    feedback.reset_state()
-
-
 @pytest.fixture
 def audio_file(tmp_path):
     f = tmp_path / "meeting.mp3"

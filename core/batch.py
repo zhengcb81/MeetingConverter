@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
+from core.feedback import FeedbackSession
 from core.formatter import fmt_ts
 from core.local_diagnostics import record_failure
 from core.pipeline import transcribe_one
@@ -60,6 +61,7 @@ def run_batch(
     translate_requested: Optional[bool] = None,
     translator_ready: Optional[bool] = None,
     translator_error_type: Optional[str] = None,
+    feedback_session: Optional[FeedbackSession] = None,
 ) -> dict:
     """批量转写音频文件，返回统计信息。
 
@@ -79,6 +81,7 @@ def run_batch(
         translate_requested: 用户是否请求了翻译（调用边界显式传入）
         translator_ready: 翻译器是否真的创建成功
         translator_error_type: 翻译器创建失败的脱敏异常类别
+        feedback_session: 本次调用的可选回告交付
 
     Returns:
         统计信息 dict
@@ -121,6 +124,7 @@ def run_batch(
                 translate_requested=translate_requested,
                 translator_ready=translator_ready,
                 translator_error_type=translator_error_type,
+                feedback_session=feedback_session,
             )
             if result is not None:
                 results.append(result)
