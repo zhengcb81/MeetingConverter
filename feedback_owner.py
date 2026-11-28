@@ -11,6 +11,14 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
 
+from core.feedback import (
+    CHECK_PUBLICATION_OUTCOME,
+    CHECK_RUN_STARTED,
+    CHECK_STARTUP_OUTCOME,
+    STARTUP_INITIALIZATION_FAILED,
+    STARTUP_LOCAL_IO_FAILED,
+    STARTUP_REQUEST_REJECTED,
+)
 from core.feedback_runtime import feedback_io_path, redact_diagnostic, safe_identity
 from core.local_diagnostics import DiagnosticArgumentParser, diagnosed_command, record_event, record_failure
 
@@ -24,6 +32,7 @@ ROLES = {"original", "translated", "bilingual"}
 STALE_OUTPUTS = {"previous_translations_only", "stale_and_missing_translations"}
 SUCCEEDED = {"published_current", "published_incomplete", "reused_existing", "published_degraded"}
 FAILED = {"published_partial", "write_failed", "transcription_failed", "translation_failed"}
+_STARTUP_FAILURES = {STARTUP_REQUEST_REJECTED, STARTUP_INITIALIZATION_FAILED, STARTUP_LOCAL_IO_FAILED}
 
 
 def _json(value, *, ascii_only=True):
@@ -175,14 +184,27 @@ def _find_details(path, terminal):
     return None
 
 
+def _reconcile_terminal_check(row: dict) -> str:
+    if row["check_id"] == CHECK_STARTUP_OUTCOME or (
+        row["check_id"] == CHECK_RUN_STARTED and row.get("terminal_check_id") == CHECK_STARTUP_OUTCOME
+    ):
+        return CHECK_STARTUP_OUTCOME
+    return CHECK_PUBLICATION_OUTCOME
+
+
+def _has_original_startup(start: dict | None, original: dict, reference: str | None) -> bool:
+    return (start is not None and start.get("terminal_check_id") == CHECK_STARTUP_OUTCOME
+            and start.get("evidence_ref") == reference and start.get("version") == original.get("version"))
+
+
 class OwnerRuntime:
     def __init__(self, db, sidecars, sidecar_dir):
         self.db = feedback_io_path(db)
         self.sidecars = sidecars
         self.sidecar_dirs = [sidecar_dir] if isinstance(sidecar_dir, Path) else sidecar_dir or []
 
-    def _original(self, row, *, include_details=False):
-        """Locate the exact occurrence and its sibling terminal, not an audio path."""
+    def _original(self, row, *, include_details=False, terminal_check=CHECK_PUBLICATION_OUTCOME):
+        """Locate the exact occurrence and its authored terminal in the same native scope."""
         row = _observation_coordinates(row)
         scope = tuple(row[field] for field in IDENTITY[:-1])
         paths = list(self.sidecars)
@@ -202,14 +224,18 @@ class OwnerRuntime:
                 if check in by_check and by_check[check] != saved:
                     return None, None, None
                 by_check[check] = saved
-                if check == "publication-outcome":
+                if check == terminal_check:
                     terminal_paths.append(path)
         original = by_check.get(row["check_id"])
         if original != row:
             return None, None, None
-        terminal = by_check.get("publication-outcome")
+        terminal = by_check.get(terminal_check)
         reference = original.get("evidence_ref")
         base_ref = "/".join(reference.split("/")[:2]) if isinstance(reference, str) else None
+        if terminal_check == CHECK_STARTUP_OUTCOME and not _has_original_startup(
+            by_check.get(CHECK_RUN_STARTED), original, base_ref,
+        ):
+            terminal = None
         if terminal is not None and (
             not isinstance(terminal.get("actual"), str)
             or terminal.get("schema_version") != original["schema_version"]
@@ -241,11 +267,15 @@ class OwnerRuntime:
         occurrence = _occurrence(row)
         if occurrence is None or occurrence != body.get("occurrence_id"):
             return {"state": "unknown"}
-        original, terminal, _ = self._original(row)
+        terminal_check = _reconcile_terminal_check(row)
+        original, terminal, _ = self._original(row, terminal_check=terminal_check)
         if original is None or not isinstance(original.get("evidence_ref"), str):
             return {"state": "unknown"}
         actual = terminal.get("actual") if terminal else None
-        status = "succeeded" if actual in SUCCEEDED else "failed" if actual in FAILED else "unconfirmed"
+        if terminal_check == CHECK_STARTUP_OUTCOME:
+            status = "failed" if actual in _STARTUP_FAILURES else "unconfirmed"
+        else:
+            status = "succeeded" if actual in SUCCEEDED else "failed" if actual in FAILED else "unconfirmed"
         return {"state": "done", "result": {
             "status": "cost_unknown", "evidence_ref": original["evidence_ref"],
             "job_status": status, "cost_state": "unknown", "step_id": original["step_id"],

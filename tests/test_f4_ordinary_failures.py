@@ -409,6 +409,56 @@ print(json.dumps(steps))
     assert not (f4_root / "reader.sqlite").exists()
 
 
+@pytest.mark.parametrize("original_check", ("run-started", "startup-outcome"))
+def test_native_startup_reconcile_reads_its_original_terminal(f4_root, original_check):
+    result = run_child(f4_root, "invalid-cli")
+    assert result["exit"] == 2
+    packet, = read_deliveries(f4_root, "default")
+    rows = packet["rows"]
+    start = one_check(rows, "run-started")
+    terminal = one_check(rows, "startup-outcome")
+    assert start["terminal_check_id"] == terminal["check_id"]
+    assert terminal["actual"] == "request_rejected"
+    assert start["step_id"] == terminal["step_id"]
+    original = one_check(rows, original_check)
+    request, _ = reconcile_request(original)
+    ledger = f4_root / "reader.sqlite"
+    before = packet["path"].read_bytes()
+    proven = call_owner(f4_root, ledger, packet["path"], "reconcile", request)
+    assert proven["state"] == "done"
+    assert proven["result"]["job_status"] == "failed"
+    assert proven["result"]["cost_state"] == "unknown"
+    assert proven["result"]["step_id"] == original["step_id"]
+    assert proven["result"]["evidence_ref"] == original["evidence_ref"]
+
+    partial = f4_root / "partial-original.jsonl"
+    partial.write_text(json.dumps(original) + "\n", encoding="utf-8")
+    incomplete = call_owner(f4_root, ledger, partial, "reconcile", request)
+    assert incomplete["state"] == "done"
+    assert incomplete["result"]["job_status"] == "unconfirmed"
+    assert incomplete["result"]["cost_state"] == "unknown"
+    assert not ledger.exists() and packet["path"].read_bytes() == before
+    assert engine_calls(f4_root) == 0
+
+
+def test_native_accepted_startup_cannot_claim_finished_job(f4_root):
+    help_result = run_native(
+        [sys.executable, "-B", str(REPO / "transcribe.py"), "--help"], cwd=f4_root,
+        env=_child_env(f4_root, "default"), capture_output=True, timeout=15,
+    )
+    assert help_result.returncode == 0
+    packet, = read_deliveries(f4_root, "default")
+    start = one_check(packet["rows"], "run-started")
+    assert one_check(packet["rows"], "startup-outcome")["actual"] == "accepted"
+    request, _ = reconcile_request(start)
+    ledger = f4_root / "reader.sqlite"
+    proof = call_owner(f4_root, ledger, packet["path"], "reconcile", request)
+    assert proof["state"] == "done"
+    assert proof["result"]["job_status"] == "unconfirmed"
+    assert proof["result"]["cost_state"] == "unknown"
+    assert not ledger.exists() and engine_calls(f4_root) == 0
+
+
 # ── 原发生 1：启动失败四案（默认交付，冷读） ─────────────────────
 
 
