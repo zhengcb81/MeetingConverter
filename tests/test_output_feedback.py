@@ -679,14 +679,17 @@ class TestSidecarIsOptional:
         assert any(row["stage"] == "file" and row["phase"] == "completed" for row in events)
 
     def test_malformed_sidecar_path_does_not_break_the_run(
-        self, engine, audio_file, tmp_output_dir, monkeypatch
+        self, engine, audio_file, tmp_output_dir, tmp_path, monkeypatch
     ):
-        """目的地不合法时旁路不可用，但主任务照常完成。"""
-        monkeypatch.setenv("RESEARCH_FEEDBACK_OUT", "C:\\")
+        """Verify the same refusal on both OSes using an actual non-directory parent."""
+        blocker = tmp_path / "ordinary-file"
+        blocker.write_bytes(b"preserve the unavailable sidecar parent")
+        monkeypatch.setenv("RESEARCH_FEEDBACK_OUT", str(blocker / "feedback.jsonl"))
         result = transcribe_one(engine, audio_file, tmp_output_dir, translator_obj=None)
         assert result is not None
         assert (tmp_output_dir / "meeting_原文.txt").exists()
         assert engine.transcribe.call_count == 1
+        assert blocker.read_bytes() == b"preserve the unavailable sidecar parent"
 
     def test_sidecar_latency_does_not_enter_the_published_timing(
         self, engine, translator, audio_file, tmp_output_dir, monkeypatch
