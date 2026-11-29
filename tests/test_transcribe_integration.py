@@ -6,8 +6,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from core import transcribe_one
-from engines.base import Segment, TranscriptionResult
+from meeting_converter.pipeline.pipeline import transcribe_one
+from meeting_converter.engines.base import Segment, TranscriptionResult
 
 
 @pytest.fixture
@@ -151,8 +151,8 @@ class TestMimoEngineFallback:
     """auto 模式：m4a 文件回退 Whisper（mock 验证回退触发）。"""
 
     def test_unsupported_format_falls_back(self, audio_file, tmp_output_dir, mocker):
-        from engines.base import UnsupportedFormatError
-        from engines.fallback import FallbackEngine
+        from meeting_converter.engines.base import UnsupportedFormatError
+        from meeting_converter.engines.fallback import FallbackEngine
 
         primary = MagicMock()
         primary.transcribe.side_effect = UnsupportedFormatError("m4a")
@@ -198,8 +198,8 @@ def test_cli_context_uses_owned_company_record_without_reading_external_graph(
 
     import yaml
 
-    import company
-    import transcribe
+    import meeting_converter.pipeline.company as company
+    import meeting_converter.cli.transcribe_command as transcribe
 
     audio = tmp_path / "FinDeskAlias_20260701.mp3"
     audio.write_bytes(b"synthetic audio")

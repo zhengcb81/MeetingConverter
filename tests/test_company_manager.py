@@ -10,8 +10,8 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-import company_manager as cm
-import company
+import meeting_converter.cli.company_manager as cm
+import meeting_converter.pipeline.company as company
 
 
 @pytest.fixture

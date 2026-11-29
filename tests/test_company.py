@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from company import extract_company_from_filename, get_company_context, get_corrections
+from meeting_converter.pipeline.company import extract_company_from_filename, get_company_context, get_corrections
 
 
 @pytest.fixture
@@ -30,7 +30,7 @@ def companies_with_substring(monkeypatch, tmp_path):
     f = tmp_path / "companies.yaml"
     with open(f, "w", encoding="utf-8") as fh:
         yaml.dump(data, fh, allow_unicode=True)
-    monkeypatch.setattr("company.COMPANIES_FILE", str(f))
+    monkeypatch.setattr("meeting_converter.pipeline.company.COMPANIES_FILE", str(f))
     return f
 
 
@@ -88,7 +88,7 @@ class TestAliasAndEnglishMatch:
         f = tmp_path / "companies.yaml"
         with open(f, "w", encoding="utf-8") as fh:
             yaml.dump(data, fh, allow_unicode=True)
-        monkeypatch.setattr("company.COMPANIES_FILE", str(f))
+        monkeypatch.setattr("meeting_converter.pipeline.company.COMPANIES_FILE", str(f))
         return f
 
     def test_english_first_word_match(self, alias_companies):
@@ -106,7 +106,7 @@ class TestFindCompanyKeyFallback:
     """companies.yaml 不存在时用 _FALLBACK。"""
 
     def test_fallback_data_used(self, monkeypatch, tmp_path):
-        monkeypatch.setattr("company.COMPANIES_FILE", str(tmp_path / "noexist.yaml"))
+        monkeypatch.setattr("meeting_converter.pipeline.company.COMPANIES_FILE", str(tmp_path / "noexist.yaml"))
         result = extract_company_from_filename("小米20240101.mp3")
         assert result in ("小米", "小米集团")
 
@@ -114,7 +114,7 @@ class TestFindCompanyKeyFallback:
 def test_empty_yaml_company_is_safe_for_direct_and_alias_lookups(monkeypatch, tmp_path):
     fixture = tmp_path / "companies.yaml"
     fixture.write_text("Empty:\nKnown:\n  aliases: [ExampleAlias]\n", encoding="utf-8")
-    monkeypatch.setattr("company.COMPANIES_FILE", str(fixture))
+    monkeypatch.setattr("meeting_converter.pipeline.company.COMPANIES_FILE", str(fixture))
     assert get_company_context("Empty") == ""
     assert get_corrections("Empty") == {}
     assert extract_company_from_filename("ExampleAlias_20260101.mp3") == "Known"

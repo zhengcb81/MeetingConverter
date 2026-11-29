@@ -7,8 +7,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from core.batch import get_audio_files, run_batch
-from engines.base import Segment, TranscriptionResult
+from meeting_converter.pipeline.batch import get_audio_files, run_batch
+from meeting_converter.engines.base import Segment, TranscriptionResult
 
 
 class TestGetAudioFiles:

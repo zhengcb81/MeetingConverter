@@ -9,9 +9,9 @@ from unittest.mock import Mock
 import pytest
 from subprocess_support import fixture_environment, run_child
 
-from core import transcribe_one
-from engines.base import Segment, TranscriptionResult
-from exceptions import TranslationError
+from meeting_converter.pipeline.pipeline import transcribe_one
+from meeting_converter.engines.base import Segment, TranscriptionResult
+from meeting_converter.core.exceptions import TranslationError
 
 OWNER = "meeting-converter"
 CLI = Path(__file__).resolve().parents[1] / "feedback_owner.py"
@@ -326,3 +326,35 @@ def test_degraded_publication_reconciles_as_a_delivered_job(tmp_path):
     assert result["result"]["job_status"] == "succeeded"
     assert result["result"]["cost_state"] == "unknown"
     assert not (tmp_path / "owner.sqlite").exists(), "reconcile 全程只读"
+
+
+
+def test_owner_dispatch_uses_only_the_declared_receipt_capability(run_case):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from meeting_converter.feedback.owner import OwnerRuntime
+
+    native, rows, occurrence, sidecar, _db = run_case
+    payload = {"observation": rows["requested-outputs"], "occurrence_id": occurrence}
+    command = request("triage", [occurrence], payload)
+    original = sidecar.read_bytes()
+    expected = native("triage", command)
+    written = {}
+
+    def put(key, receipt):
+        assert key not in written
+        written[key] = receipt
+
+    @contextmanager
+    def transaction():
+        yield SimpleNamespace(get=written.get, put=put)
+
+    port = SimpleNamespace(read=written.get, transaction=transaction)
+    owner = OwnerRuntime(port, [sidecar], None)
+    assert owner.dispatch("triage", command) == expected
+    assert expected["result"]["decision"] == "repair"
+    assert owner.dispatch("triage", command) == expected
+    assert set(written) == {command["action_id"]}
+    assert owner.read(command["action_id"]) == written[command["action_id"]]
+    assert sidecar.read_bytes() == original

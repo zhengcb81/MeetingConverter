@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from config_validator import validate_config
-from exceptions import ConfigError
+from meeting_converter.core.config_validator import validate_config
+from meeting_converter.core.exceptions import ConfigError
 
 
 class TestValidateConfig:

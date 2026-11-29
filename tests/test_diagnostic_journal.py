@@ -57,12 +57,12 @@ def test_existing_original_is_cold_readable_when_called_as_a_library(tmp_path):
     original = tmp_path / "call_原文.txt"
     original.write_text("Previously published.", encoding="utf-8")
     env = {**fixture_environment(),
-           "PYTHONPATH": str(ROOT),
+           "PYTHONPATH": str(ROOT / "src"),
            "RESEARCH_FEEDBACK_STATE_ROOT": str(tmp_path / "state"),
            "RESEARCH_FEEDBACK_RUN_ID": "library-run",
            "RESEARCH_FEEDBACK_ATTEMPT_ID": "library-original"}
     source = (
-        "from core import transcribe_one; from pathlib import Path; "
+        "from meeting_converter.pipeline.pipeline import transcribe_one; from pathlib import Path; "
         "assert transcribe_one(None, Path('call.wav'), Path.cwd()) is None"
     )
     result = run_child(
@@ -108,7 +108,7 @@ def test_safe_run_coordinates_bind_native_log_and_existing_observation_without_e
     password = "synthetic-url-secret-block"
     token = "synthetic-folded-bearer-secret"
     env = {
-        **fixture_environment(), "PYTHONPATH": str(ROOT),
+        **fixture_environment(), "PYTHONPATH": str(ROOT / "src"),
         "RESEARCH_FEEDBACK_STATE_ROOT": str(tmp_path / "state"),
         "RESEARCH_FEEDBACK_OUT": str(observations),
         "RESEARCH_FEEDBACK_RUN_ID": f"HTTP 403-https://user:{password}@local.invalid/path",
@@ -116,7 +116,7 @@ def test_safe_run_coordinates_bind_native_log_and_existing_observation_without_e
     }
     run = run_child(
         [sys.executable, "-B", "-c",
-         "from core import transcribe_one; from pathlib import Path;"
+         "from meeting_converter.pipeline.pipeline import transcribe_one; from pathlib import Path;"
          "transcribe_one(None, Path('call.wav'), Path.cwd())"],
         cwd=tmp_path, env=env, capture_output=True, timeout=20,
     )

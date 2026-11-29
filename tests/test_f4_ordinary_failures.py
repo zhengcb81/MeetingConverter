@@ -241,7 +241,7 @@ def test_native_diagnostic_log_rotates_without_changing_parser_exit(f4_root):
 
 
 def test_unavailable_stderr_never_routes_local_logging_notice_to_stdout(tmp_path, monkeypatch, capsys):
-    from core.local_diagnostics import cli_diagnostics
+    from meeting_converter.feedback.local_diagnostics import cli_diagnostics
 
     state = tmp_path / "diagnostic-state"
     state.mkdir()
@@ -316,8 +316,8 @@ from pathlib import Path
 import sys
 from threading import Event, local
 
-import transcribe
-from core import transcribe_entry
+import meeting_converter.cli.transcribe_command as transcribe
+from meeting_converter.cli import transcribe_entry
 
 root = Path.cwd()
 config = root / "broken-config.json"
@@ -364,7 +364,7 @@ with ThreadPoolExecutor(max_workers=2) as executor:
 print(json.dumps(steps))
 """
     env = _child_env(f4_root, "default")
-    env["PYTHONPATH"] = str(REPO)
+    env["PYTHONPATH"] = str(REPO / "src")
     outcome = run_native([sys.executable, "-B", "-c", child], cwd=f4_root, env=env,
                          capture_output=True, timeout=25)
     assert outcome.returncode == 0, (outcome.stdout, outcome.stderr)
@@ -893,7 +893,7 @@ class TestDirectStartDelivery:
 
     def test_finalize_without_published_observations_writes_no_ready(self, f4_root):
         """观察文件补投失败就不写 .ready：不留下指向不完整交付的确认标记。"""
-        from core.feedback import DeliveringRecorder
+        from meeting_converter.feedback.delivery import DeliveringRecorder
 
         observations = f4_root / "state" / "observations"
         recorder = DeliveringRecorder(observations, run_id="run-finalize", attempt_id="attempt-1")
@@ -1001,7 +1001,7 @@ class TestDirectStartDelivery:
 
     def test_redelivery_with_the_recorded_identity_is_idempotent(self, f4_root):
         """已发但回告丢失：按记录过的交付身份补发，不重复登记原发生。"""
-        from core.feedback import DeliveringRecorder
+        from meeting_converter.feedback.delivery import DeliveringRecorder
 
         run_child(f4_root, "explicit-off")
         delivery = read_deliveries(f4_root, "default")[0]

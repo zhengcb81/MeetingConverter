@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from text_merger import merge_text_into_paragraphs, _split_sentences, _hard_split
-from engines.base import Segment
+from meeting_converter.translation.text_merger import merge_text_into_paragraphs, _split_sentences, _hard_split
+from meeting_converter.engines.base import Segment
 
 
 class TestSplitSentences:

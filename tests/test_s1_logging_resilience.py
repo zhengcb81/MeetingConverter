@@ -9,8 +9,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from core.feedback import FeedbackRecorder, OperationFeedback
-from engines.mimo import MiMoEngine
+from meeting_converter.feedback.observation_store import FeedbackRecorder
+from meeting_converter.feedback.operation import OperationFeedback
+from meeting_converter.engines.mimo import MiMoEngine
 
 
 def test_mimo_call_api_retries_and_logs_warning_instead_of_name_error(mocker, caplog):
@@ -24,12 +25,12 @@ def test_mimo_call_api_retries_and_logs_warning_instead_of_name_error(mocker, ca
     mock_ctx.__exit__ = MagicMock(return_value=False)
 
     mocker.patch(
-        "engines.mimo.urllib.request.urlopen",
+        "meeting_converter.engines.mimo.urllib.request.urlopen",
         side_effect=[urllib.error.URLError("transient network blip"), mock_ctx],
     )
     mocker.patch("time.sleep")
 
-    with caplog.at_level(logging.WARNING, logger="engines.mimo"):
+    with caplog.at_level(logging.WARNING, logger="meeting_converter.engines.mimo"):
         result = eng._call_api("data:audio/wav;base64,abc", "zh")
 
     assert result == "ok after retry"
@@ -62,7 +63,7 @@ def test_feedback_flush_propagates_keyboard_interrupt_and_logs_io_error(tmp_path
         raise OSError("disk full")
 
     recorder.record = _boom_io  # type: ignore[method-assign]
-    with caplog.at_level(logging.WARNING, logger="core.feedback"):
+    with caplog.at_level(logging.WARNING, logger="meeting_converter.feedback.observation_store"):
         op.flush()
 
     report, = [record for record in caplog.records if hasattr(record, "mc_feedback_failure")]

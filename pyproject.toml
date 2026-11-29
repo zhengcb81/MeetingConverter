@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=61.0"]
-build-backend = "setuptools.backends._legacy:_Backend"
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "meetingconverter"
@@ -9,13 +9,21 @@ description = "投资者会议音频转文字引擎"
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.8"
-dependencies = [
-    "faster-whisper",
-    "pyyaml",
-    "pytest",
-    "pytest-cov",
-    "pytest-mock",
-]
+dependencies = ["faster-whisper>=0.10.0", "PyYAML>=6.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0", "pytest-cov>=4.0", "pytest-mock>=3.10", "setuptools>=61.0", "wheel"]
+
+[project.scripts]
+meeting-converter = "meeting_converter.cli.transcribe_cli:main"
+meeting-converter-company = "meeting_converter.cli.company_manager:main"
+meeting-converter-feedback = "meeting_converter.cli.feedback_owner:main"
+meeting-converter-compare = "meeting_converter.cli.compare_engines:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["meeting_converter*"]
+namespaces = false
 
 [tool.ruff]
 line-length = 100

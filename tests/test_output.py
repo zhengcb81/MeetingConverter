@@ -15,14 +15,14 @@ from pathlib import Path
 
 import pytest
 
-from core.output import (
+from meeting_converter.pipeline.output import (
     OutputCountMismatchError,
     write_bilingual,
     write_original,
     write_translated,
 )
-from core.pipeline import Paragraph
-from engines.base import Segment
+from meeting_converter.pipeline.pipeline import Paragraph
+from meeting_converter.engines.base import Segment
 
 ALL_WRITERS = [write_original, write_translated, write_bilingual]
 PAIRED_WRITERS = [write_translated, write_bilingual]
@@ -299,7 +299,7 @@ class TestTempWriteFailure:
         def _deny_replace(src, dst):
             raise OSError("replace denied (simulated)")
 
-        monkeypatch.setattr("core.output.os.replace", _deny_replace)
+        monkeypatch.setattr("meeting_converter.core.atomic_io.os.replace", _deny_replace)
         with pytest.raises(OSError, match="replace denied"):
             _write(writer, out, sample_paragraphs, sample_translations, sample_meta)
 
@@ -445,7 +445,7 @@ class TestIndependentReviewerCounterexample:
             created.append(handle)
             return handle
 
-        monkeypatch.setattr("core.output.tempfile.NamedTemporaryFile", _factory)
+        monkeypatch.setattr("meeting_converter.core.atomic_io.tempfile.NamedTemporaryFile", _factory)
 
         with pytest.raises(OSError, match="flush failed"):
             _write(writer, out, sample_paragraphs, sample_translations, sample_meta)
@@ -471,7 +471,7 @@ class TestIndependentReviewerCounterexample:
         def _deny_factory(**kwargs):
             raise OSError("tmpfile creation denied (simulated)")
 
-        monkeypatch.setattr("core.output.tempfile.NamedTemporaryFile", _deny_factory)
+        monkeypatch.setattr("meeting_converter.core.atomic_io.tempfile.NamedTemporaryFile", _deny_factory)
 
         with pytest.raises(OSError, match="creation denied"):
             _write(writer, out, sample_paragraphs, sample_translations, sample_meta)
@@ -540,7 +540,7 @@ class TestCloseFailureCleanup:
             handles.append(handle)
             return handle
 
-        monkeypatch.setattr("core.output.tempfile.NamedTemporaryFile", _factory)
+        monkeypatch.setattr("meeting_converter.core.atomic_io.tempfile.NamedTemporaryFile", _factory)
 
         with pytest.raises(OSError, match="close failed"):
             _write(writer, out, sample_paragraphs, sample_translations, sample_meta)
@@ -548,3 +548,21 @@ class TestCloseFailureCleanup:
         assert handles and handles[0].close_failed, "失败必须由 close() 抛出"
         assert _snapshot(tmp_path) == before
         assert not [p for p in tmp_path.rglob("*.tmp") if p.is_file()]
+
+
+def test_company_catalog_sync_failure_keeps_previous_bytes(tmp_path, monkeypatch):
+    import os
+    from meeting_converter.cli import company_manager
+
+    catalog = tmp_path / "companies.yaml"
+    old = b"previous: {}\n"
+    catalog.write_bytes(old)
+    monkeypatch.setattr(company_manager, "COMPANIES_FILE", str(catalog))
+
+    def fail(_fd):
+        raise OSError("simulated sync failure")
+
+    monkeypatch.setattr(os, "fsync", fail)
+    with pytest.raises(OSError, match="simulated sync failure"):
+        company_manager.save_companies({"updated": {"ticker": "EXAMPLE"}})
+    assert {file.name: file.read_bytes() for file in tmp_path.iterdir()} == {"companies.yaml": old}

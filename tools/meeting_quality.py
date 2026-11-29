@@ -20,7 +20,13 @@ BASELINE = ROOT / "tests/contract/ratchet_baseline.json"
 
 def inspect():
     paths = sorted(path.name for path in ROOT.glob("*.py"))
-    return scan(ROOT, [*paths, "core", "engines"], storage=["core/output.py"], entry=["feedback_owner.py"])
+    historical = [name for name in ("core", "engines") if (ROOT / name).is_dir()]
+    return scan(
+        ROOT,
+        [*paths, *historical, "src/meeting_converter"],
+        storage=["src/meeting_converter/feedback/action_store.py"],
+        entry=["src/meeting_converter/cli/feedback_owner.py"],
+    )
 
 
 def recorded(result):

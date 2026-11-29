@@ -9,8 +9,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from translator import Translator, apply_corrections
-from exceptions import TranslationError
+from meeting_converter.translation.translator import Translator, apply_corrections
+from meeting_converter.core.exceptions import TranslationError
 
 
 @pytest.fixture
@@ -71,8 +71,8 @@ class TestTranslateParagraphRetry:
             def read(self, *_args):
                 raise IncompleteRead(b"isolated provider fixture", 1)
 
-        opener = mocker.patch("translator.urllib.request.urlopen", side_effect=lambda *a, **k: InterruptedResponse())
-        sleep = mocker.patch("translator.time.sleep")
+        opener = mocker.patch("meeting_converter.translation.translator.urllib.request.urlopen", side_effect=lambda *a, **k: InterruptedResponse())
+        sleep = mocker.patch("meeting_converter.translation.translator.time.sleep")
         with pytest.raises(TranslationError) as caught:
             translator.translate_paragraph("synthetic text")
         assert isinstance(caught.value.__cause__, IncompleteRead)
@@ -81,13 +81,13 @@ class TestTranslateParagraphRetry:
 
     @pytest.mark.parametrize("fail_first", [False, True])
     def test_zero_retries_runs_one_attempt(self, mocker, fail_first):
-        from translator import Translator
+        from meeting_converter.translation.translator import Translator
 
         translator = Translator({"deepseek_api_key": "synthetic-key", "translate_max_retries": 0})
         call = mocker.patch.object(translator, "_call_api", return_value="译文")
         if fail_first:
             call.side_effect = RuntimeError("synthetic failure")
-        sleep = mocker.patch("translator.time.sleep")
+        sleep = mocker.patch("meeting_converter.translation.translator.time.sleep")
         if fail_first:
             with pytest.raises(TranslationError):
                 translator.translate_paragraph("原文")
@@ -100,14 +100,14 @@ class TestTranslateParagraphRetry:
         mocker.patch.object(
             translator, "_call_api", side_effect=[Exception("net"), "结果"]
         )
-        mocker.patch("translator.time.sleep")
+        mocker.patch("meeting_converter.translation.translator.time.sleep")
         result = translator.translate_paragraph("原文")
         assert result == "结果"
         assert translator._call_api.call_count == 2
 
     def test_raises_translation_error_after_max_retries(self, translator, mocker):
         mocker.patch.object(translator, "_call_api", side_effect=Exception("boom"))
-        mocker.patch("translator.time.sleep")
+        mocker.patch("meeting_converter.translation.translator.time.sleep")
         with pytest.raises(TranslationError, match="翻译失败"):
             translator.translate_paragraph("原文")
         assert translator._call_api.call_count == translator.max_retries
@@ -118,13 +118,13 @@ class TestTranslateParagraphs:
         mocker.patch.object(
             translator, "translate_paragraph", side_effect=["a", "b", "c"]
         )
-        mocker.patch("translator.time.sleep")
+        mocker.patch("meeting_converter.translation.translator.time.sleep")
         result = translator.translate_paragraphs(["p1", "p2", "p3"])
         assert result == ["a", "b", "c"]
 
     def test_progress_callback_invoked(self, translator, mocker):
         mocker.patch.object(translator, "translate_paragraph", return_value="x")
-        mocker.patch("translator.time.sleep")
+        mocker.patch("meeting_converter.translation.translator.time.sleep")
         calls = []
         translator.translate_paragraphs(
             ["p1", "p2"], progress_callback=lambda c, n: calls.append((c, n))

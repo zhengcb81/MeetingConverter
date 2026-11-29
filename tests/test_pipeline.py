@@ -7,8 +7,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from core.pipeline import Paragraph, merge_into_paragraphs, transcribe_one
-from engines.base import Segment, TranscriptionResult
+from meeting_converter.pipeline.pipeline import Paragraph, merge_into_paragraphs, transcribe_one
+from meeting_converter.engines.base import Segment, TranscriptionResult
 
 
 # ── Paragraph ─────────────────────────────────────────────────────
@@ -167,7 +167,7 @@ class TestTranscribeOne:
         self, mock_engine, audio_file, tmp_output_dir
     ):
         """翻译失败时跳过翻译文件，但仍创建原文文件。"""
-        from exceptions import TranslationError
+        from meeting_converter.core.exceptions import TranslationError
 
         translator = MagicMock()
         translator.model = "test"

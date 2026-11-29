@@ -7,7 +7,7 @@ import os
 
 import pytest
 
-from translator import load_config
+from meeting_converter.translation.translator import load_config
 
 
 class TestLoadConfigFromPath:
@@ -67,19 +67,19 @@ class TestConfigDefaults:
 
 class TestPlaceholderKeyHandling:
     def test_translator_rejects_placeholder(self):
-        from translator import Translator
+        from meeting_converter.translation.translator import Translator
 
         with pytest.raises(ValueError, match="api_key"):
             Translator({"deepseek_api_key": "YOUR_API_KEY_HERE"})
 
     def test_translator_rejects_empty(self):
-        from translator import Translator
+        from meeting_converter.translation.translator import Translator
 
         with pytest.raises(ValueError, match="api_key"):
             Translator({"deepseek_api_key": ""})
 
     def test_translator_accepts_real_key(self):
-        from translator import Translator
+        from meeting_converter.translation.translator import Translator
 
         t = Translator({"deepseek_api_key": "real-key"})
         assert t.api_key == "real-key"

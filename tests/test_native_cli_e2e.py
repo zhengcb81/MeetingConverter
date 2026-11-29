@@ -101,9 +101,8 @@ def test_missing_installed_batch_module_is_an_original_transcribe_startup_failur
     for source in REPO.glob("*.py"):
         shutil.copyfile(source, package / source.name)
     shutil.copytree(
-        REPO / "core", package / "core", ignore=shutil.ignore_patterns("batch.py", "__pycache__")
+        REPO / "src", package / "src", ignore=shutil.ignore_patterns("batch.py", "__pycache__")
     )
-    shutil.copytree(REPO / "engines", package / "engines", ignore=shutil.ignore_patterns("__pycache__"))
     state = tmp_path / "state"
     projection = tmp_path / "feedback.jsonl"
     env = fixture_environment()
@@ -136,7 +135,7 @@ def test_missing_installed_batch_module_is_an_original_transcribe_startup_failur
         outcome["run_id"], outcome["attempt_id"], outcome["step_id"],
     )
     assert error["error_type"] == "ModuleNotFoundError"
-    assert any(frame.startswith("transcribe.py:") for frame in error["frames"])
+    assert any(frame.startswith("cli/transcribe_cli.py:") for frame in error["frames"])
     assert len([row for row in events if row["stage"] == "command" and row["phase"] == "started"]) == 1
     assert b"Traceback" not in failed.stderr and sensitive.encode() not in failed.stderr + journal
     assert not (tmp_path / "output").exists()

@@ -4,48 +4,21 @@
 
 ## 架构概览
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                      transcribe.py (CLI)                     │
-│                         ↓ 调用                               │
-│  ┌─────────────────────────────────────────────────────────┐ │
-│  │                  core/ (核心业务逻辑)                     │ │
-│  │  pipeline.py    batch.py    output.py    formatter.py   │ │
-│  │  单文件转写      批量调度     文件输出      时间格式化     │ │
-│  └─────────────────────────────────────────────────────────┘ │
-│         ↓                ↓                ↓                   │
-│  ┌──────────┐    ┌──────────┐    ┌──────────┐                │
-│  │ engines/ │    │translator│    │ company  │                │
-│  │ 转写引擎 │    │ DeepSeek │    │ 公司知识 │                │
-│  └──────────┘    └──────────┘    └──────────┘                │
-│       ↓                                                ↓     │
-│  ┌──────────┐                                  ┌──────────┐  │
-│  │  MiMo    │  ← API 调用 →                    │companies │  │
-│  │ Whisper  │  ← 本地模型 →                    │  .yaml   │  │
-│  └──────────┘                                  └──────────┘  │
-└─────────────────────────────────────────────────────────────┘
-```
+运行包位于 src/meeting_converter。命令负责解析参数并开启原作业记录，然后调用转写流程及各自的存储、音频和供应商组件。
 
-**数据流**：音频文件 → 引擎转写 → 段落合并 → LLM 翻译 → 三文件输出
-
-**模块职责**：
-| 模块 | 职责 |
-|------|------|
-| `transcribe.py` | CLI 入口，参数解析 |
-| `core/pipeline.py` | 单文件转写主流程 |
-| `core/batch.py` | 批量调度与进度统计 |
-| `core/output.py` | 文件输出（原文/翻译/对照） |
-| `engines/` | 转写引擎抽象（MiMo/Whisper） |
-| `translator.py` | DeepSeek LLM 翻译 |
-| `company.py` | 公司背景知识管理 |
-| `exceptions.py` | 统一异常层级 |
-| `metrics.py` | 性能监控 |
+| 包 | 职责 |
+|---|---|
+| cli | 转写、公司资料、回告查询及引擎对比命令 |
+| pipeline | 单文件处理、批量调度、公司资料与产物输出 |
+| engines、translation | 转写协议、供应商适配和文本翻译 |
+| feedback | 原始操作证据、回告交付与恢复、SQLite 回执 |
+| audio、core | 本地音频工具、配置、异常归因和指标 |
 
 ## 快速开始
 
 ```bash
-# 安装依赖
-pip install -r requirements.txt
+# 安装运行包
+python -m pip install .
 
 # 配置 API 密钥
 cp config.example.json config.json
@@ -76,6 +49,8 @@ python transcribe.py meeting.mp3 -v
 # 强制重新处理已完成的文件
 python transcribe.py meeting.mp3 --force
 ```
+
+已安装的命令为 meeting-converter、meeting-converter-company、meeting-converter-feedback 和 meeting-converter-compare。安装模式从当前目录读取 config.json 和 companies.yaml。转写也可用 --config 指定文件。从源码目录执行现有的 Python 脚本时，继续读取仓库里同名的资料。
 
 ## 引擎选择
 
@@ -201,36 +176,10 @@ pytest tests/ -v
 
 ## 项目结构
 
-```
-MeetingConverter/
-├── transcribe.py          # CLI 入口
-├── config.py              # 配置数据类
-├── config_validator.py    # 配置验证
-├── exceptions.py          # 统一异常层级
-├── metrics.py             # 性能监控
-├── translator.py          # DeepSeek LLM 翻译
-├── company.py             # 公司背景知识
-├── company_manager.py     # 公司知识库管理
-├── audio_utils.py         # 音频处理工具
-├── text_merger.py         # 文本段落合并（无时间戳场景）
-├── core/                  # 核心业务逻辑
-│   ├── __init__.py
-│   ├── pipeline.py        # 单文件转写主流程
-│   ├── batch.py           # 批量调度
-│   ├── output.py          # 文件输出
-│   └── formatter.py       # 时间格式化
-├── engines/               # 引擎抽象层
-│   ├── base.py            # TranscriptionEngine 协议
-│   ├── whisper.py         # Whisper 引擎
-│   ├── mimo.py            # MiMo ASR 引擎
-│   ├── fallback.py        # 回退引擎
-│   └── factory.py         # 引擎工厂
-├── tests/                 # 测试目录（194 个测试）
-├── companies.yaml         # 公司知识库
-├── config.json            # 配置文件（不入 git）
-├── config.example.json    # 配置示例
-└── requirements.txt       # 依赖列表
-```
+- src/meeting_converter 包含运行代码。
+- 根目录的 transcribe.py、company_manager.py、feedback_owner.py 和 compare_engines.py 提供原命令入口。
+- config.example.json 是配置示例，companies.yaml 保存可维护的公司资料。
+- tests 包含离线、原生 Windows 和公开契约测试。用 python -m pip install -e ".[dev]" 安装开发依赖。
 
 ## 许可证
 

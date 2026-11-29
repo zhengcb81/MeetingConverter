@@ -28,7 +28,7 @@ from types import SimpleNamespace
 
 repo, root = Path(sys.argv[1]), Path(sys.argv[2])
 options = sys.argv[3:]
-sys.path.insert(0, str(repo))
+sys.path.insert(0, str(repo / "src"))
 
 def deny_network(*args, **kwargs):
     raise AssertionError("the configuration test cannot use a real transport")
@@ -65,22 +65,21 @@ class WhisperModel:
 
 sys.modules["faster_whisper"] = SimpleNamespace(WhisperModel=WhisperModel)
 
-import config
-import translator
-import engines.mimo
-import transcribe
+import meeting_converter.core.config as config
+import meeting_converter.translation.translator as translator
+import meeting_converter.engines.mimo as mimo
+import meeting_converter.cli.transcribe_command as transcribe
 
 # The standard implicit file lookup uses only the owned test directory for
 # both the historical module and the configuration owner it moves to.
-config.__file__ = str(root / "config.py")
-translator.__file__ = str(root / "translator.py")
+config.runtime_root = lambda: root
 probe_timeouts = []
 
 def probe_duration(_path, *, timeout):
     probe_timeouts.append(timeout)
     return 1.0
 
-engines.mimo.get_audio_duration = probe_duration
+mimo.get_audio_duration = probe_duration
 raw_open = builtins.open
 config_path = root / "config.json"
 open_count = 0
@@ -222,14 +221,14 @@ def test_bad_translation_setting_does_not_discard_transcription_settings(tmp_pat
 
 
 def test_legacy_config_loader_is_the_owner_export(tmp_path):
-    from config import load_config
-    from translator import load_config as legacy_load
+    from meeting_converter.core.config import load_config
+    from meeting_converter.translation.translator import load_config as legacy_load
 
     path = tmp_path / "custom.json"
     value = {"caller_note": "preserve unknown raw keys"}
     path.write_text(json.dumps(value), encoding="utf-8")
     assert legacy_load is load_config and legacy_load(str(path)) == value
-    assert load_config.__module__ == "config"
+    assert load_config.__module__ == "meeting_converter.core.config"
 
 
 

@@ -21,11 +21,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from core import transcribe_one
-from core.batch import run_batch
-from core.output import OutputCountMismatchError
-from engines.base import Segment, TranscriptionResult
-from exceptions import TranslationError
+from meeting_converter.pipeline.pipeline import transcribe_one
+from meeting_converter.pipeline.batch import run_batch
+from meeting_converter.pipeline.output import OutputCountMismatchError
+from meeting_converter.engines.base import Segment, TranscriptionResult
+from meeting_converter.core.exceptions import TranslationError
 
 REQUIRED_FIELDS = (
     "schema_version",
@@ -102,7 +102,7 @@ class _FixedTimer:
 
 @pytest.fixture
 def fixed_timer(monkeypatch):
-    monkeypatch.setattr("core.pipeline.Timer", _FixedTimer)
+    monkeypatch.setattr("meeting_converter.pipeline.pipeline.Timer", _FixedTimer)
     return _FixedTimer
 
 
@@ -199,7 +199,7 @@ class TestObservationShape:
         audio = tmp_path / "Xiaomi_Q3_Earnings_Call.mp3"
         audio.write_bytes(b"\x00" * 1024)
         monkeypatch.setattr(
-            "core.pipeline.write_bilingual",
+            "meeting_converter.pipeline.pipeline.write_bilingual",
             lambda *a, **k: (_ for _ in ()).throw(OSError(f"写盘失败: {audio}")),
         )
         with pytest.raises(OSError):
@@ -489,7 +489,7 @@ class TestSegmentCountMismatch:
         def boom(*args, **kwargs):
             raise OSError("原文写盘失败")
 
-        monkeypatch.setattr("core.pipeline.write_original", boom)
+        monkeypatch.setattr("meeting_converter.pipeline.pipeline.write_original", boom)
         with pytest.raises(OSError):
             transcribe_one(
                 engine, audio_file, tmp_output_dir, translator_obj=translator
@@ -511,7 +511,7 @@ class TestBilingualWriteFailure:
         def boom(*args, **kwargs):
             raise OSError("对照写盘失败")
 
-        monkeypatch.setattr("core.pipeline.write_bilingual", boom)
+        monkeypatch.setattr("meeting_converter.pipeline.pipeline.write_bilingual", boom)
         with pytest.raises(OSError):
             transcribe_one(
                 engine, audio_file, tmp_output_dir, translator_obj=translator
@@ -540,7 +540,7 @@ class TestBilingualWriteFailure:
         def boom(*args, **kwargs):
             raise OSError("对照写盘失败")
 
-        monkeypatch.setattr("core.pipeline.write_bilingual", boom)
+        monkeypatch.setattr("meeting_converter.pipeline.pipeline.write_bilingual", boom)
         with pytest.raises(OSError):
             transcribe_one(
                 engine,
@@ -651,7 +651,7 @@ class TestSidecarIsOptional:
         self, engine, translator, audio_file, tmp_output_dir, tmp_path, monkeypatch
     ):
         """默认交付发布失败：返回值、产物与调用次数与可写时一致。"""
-        from core import feedback
+        from meeting_converter.feedback import delivery
 
         monkeypatch.delenv("RESEARCH_FEEDBACK_OUT", raising=False)
         monkeypatch.setenv("RESEARCH_FEEDBACK_STATE_ROOT", str(tmp_path / "blocked-state"))
@@ -659,7 +659,7 @@ class TestSidecarIsOptional:
         def refuse_publish(self, path, lines):
             return False
 
-        monkeypatch.setattr(feedback.DeliveringRecorder, "_publish", refuse_publish)
+        monkeypatch.setattr(delivery.DeliveringRecorder, "_publish", refuse_publish)
         result = transcribe_one(
             engine, audio_file, tmp_output_dir, translator_obj=translator
         )
@@ -696,22 +696,21 @@ class TestSidecarIsOptional:
 
         # 这条是修复后的回归护栏，不是基线缺陷的复现：基线还没有本仓反馈
         # 适配器，因此跳过而不是因 import 失败。
-        feedback = pytest.importorskip("core.feedback")
+        from meeting_converter.feedback import operation
+        from meeting_converter.feedback.session import recorder_from_env
 
         delay = 0.2
 
         def slow_sink(line):
             _time.sleep(delay)
 
-        real_from_env = feedback.recorder_from_env
-
         def patched(environ=None):
-            out = real_from_env(environ)
+            out = recorder_from_env(environ)
             if out is not None:
                 out._sink = slow_sink
             return out
 
-        monkeypatch.setattr("core.feedback.recorder_from_env", patched)
+        monkeypatch.setattr(operation, "recorder_from_env", patched)
         monkeypatch.setenv("RESEARCH_FEEDBACK_OUT", str(tmp_output_dir.parent / "slow.jsonl"))
         monkeypatch.setenv("RESEARCH_FEEDBACK_RUN_ID", "run-1")
         monkeypatch.setenv("RESEARCH_FEEDBACK_ATTEMPT_ID", "attempt-1")
@@ -1096,7 +1095,7 @@ class TestPublicEntryIntegration:
 
     def test_details_ref_is_absent_when_the_details_never_landed(self, tmp_path):
         """details 写不进去时不写 details_ref：不留下悬挂引用。"""
-        from core.feedback import FeedbackRecorder
+        from meeting_converter.feedback.observation_store import FeedbackRecorder
 
         out = tmp_path / "run.jsonl"
 
@@ -1120,7 +1119,7 @@ class TestPublicEntryIntegration:
 
     def test_details_ref_is_present_when_the_details_did_land(self, tmp_path):
         """details 正常落盘时才有 details_ref。"""
-        from core.feedback import FeedbackRecorder
+        from meeting_converter.feedback.observation_store import FeedbackRecorder
 
         out = tmp_path / "run.jsonl"
         recorder = FeedbackRecorder(out, run_id="run-1", attempt_id="a1")
@@ -1166,7 +1165,7 @@ class TestPublicEntryIntegration:
         def boom(*args, **kwargs):
             raise OSError("对照写盘失败")
 
-        monkeypatch.setattr("core.pipeline.write_bilingual", boom)
+        monkeypatch.setattr("meeting_converter.pipeline.pipeline.write_bilingual", boom)
         with pytest.raises(OSError):
             transcribe_one(
                 engine, audio_file, tmp_output_dir, translator_obj=translator
@@ -1196,7 +1195,7 @@ def test_committed_output_fingerprint_is_not_taken_from_a_later_writer(
 ):
     from hashlib import sha256
 
-    from core.output import write_original
+    from meeting_converter.pipeline.output import write_original
 
     committed = []
 
@@ -1206,7 +1205,7 @@ def test_committed_output_fingerprint_is_not_taken_from_a_later_writer(
         path.write_bytes(b"subsequent writer to the same destination")
         return result
 
-    monkeypatch.setattr("core.pipeline.write_original", replaced_after_commit)
+    monkeypatch.setattr("meeting_converter.pipeline.pipeline.write_original", replaced_after_commit)
     transcribe_one(engine, audio_file, tmp_output_dir)
     details = sidecar.with_name(sidecar.name + ".details.jsonl")
     finished = next(row for row in read_rows(details) if row["phase"] == "finished")

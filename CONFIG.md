@@ -96,7 +96,7 @@ cp config.example.json config.json
 代码中推荐使用 `Config` 数据类：
 
 ```python
-from config import Config
+from meeting_converter.core.config import Config
 
 # 加载并验证
 cfg = Config.load()

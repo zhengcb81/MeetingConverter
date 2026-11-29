@@ -31,8 +31,8 @@ import pytest
 from f4_child_runner import MIMO_SYNTHETIC_KEY, MIMO_VENDOR_BODY
 from subprocess_support import fixture_environment, open_child, run_child
 
-from engines.mimo import MiMoEngine
-from exceptions import EngineError
+from meeting_converter.engines.mimo import MiMoEngine
+from meeting_converter.core.exceptions import EngineError
 
 REPO = Path(__file__).resolve().parents[1]
 RUNNER = Path(__file__).resolve().parent / "f4_child_runner.py"
@@ -84,13 +84,13 @@ def test_http_error_connection_is_closed_before_backoff(mocker):
     body = BytesIO(b"synthetic HTTP error response")
     error = urllib.error.HTTPError("https://mimo.invalid", 503, "retry", None, body)
     request = mocker.patch(
-        "engines.mimo.urllib.request.urlopen", side_effect=[error, _Response("success")]
+        "meeting_converter.engines.mimo.urllib.request.urlopen", side_effect=[error, _Response("success")]
     )
 
     def check_closed(_wait):
         assert body.closed
 
-    sleep = mocker.patch("engines.mimo.time.sleep", side_effect=check_closed)
+    sleep = mocker.patch("meeting_converter.engines.mimo.time.sleep", side_effect=check_closed)
     MiMoEngine(api_key=SYNTHETIC_KEY)._call_api("data:audio/wav;base64,AAAA", "zh")
     assert request.call_count == 2
     sleep.assert_called_once_with(2)
@@ -98,10 +98,10 @@ def test_http_error_connection_is_closed_before_backoff(mocker):
 
 def test_malformed_received_response_never_reposts_audio(mocker):
     request = mocker.patch(
-        "engines.mimo.urllib.request.urlopen",
+        "meeting_converter.engines.mimo.urllib.request.urlopen",
         side_effect=lambda *args, **kwargs: BytesIO(b'{"unrecognized":"provider payload"}'),
     )
-    sleep = mocker.patch("engines.mimo.time.sleep")
+    sleep = mocker.patch("meeting_converter.engines.mimo.time.sleep")
     with pytest.raises(EngineError) as caught:
         MiMoEngine(api_key=SYNTHETIC_KEY)._call_api("data:audio/wav;base64,AAAA", "zh")
     assert caught.value.error_type == "KeyError"
@@ -118,6 +118,27 @@ def _assert_no_secret(text: str) -> None:
     assert AUDIO_MARKER not in text
 
 
+def fallback_cause_types(error):
+    """Observe the real fallback event rather than calling a private walker."""
+    from types import SimpleNamespace
+
+    from meeting_converter.engines.base import TranscriptionResult
+    from meeting_converter.engines.fallback import FallbackEngine
+
+    def fail(*_args):
+        raise error
+
+    recovered = TranscriptionResult("zh", 1.0, 0.0)
+    engine = FallbackEngine(
+        SimpleNamespace(transcribe=fail),
+        lambda: SimpleNamespace(transcribe=lambda *_args: recovered),
+    )
+    assert engine.transcribe("fixture.wav") is recovered
+    event = engine.drain_engine_events()[0]
+    assert event["event"] == "primary_failed"
+    return event["cause_types"]
+
+
 class TestMiMoBoundaryDiagnostics:
     def test_retry_warning_projects_sanitized_fields_without_traceback(
         self, mocker, caplog
@@ -127,12 +148,12 @@ class TestMiMoBoundaryDiagnostics:
             base_url="https://mimo.invalid/v1/chat/completions",
         )
         mocker.patch(
-            "engines.mimo.urllib.request.urlopen",
+            "meeting_converter.engines.mimo.urllib.request.urlopen",
             side_effect=[_http_error(503), _Response("ok after retry")],
         )
         mocker.patch("time.sleep")
 
-        with caplog.at_level(logging.DEBUG, logger="engines.mimo"):
+        with caplog.at_level(logging.DEBUG, logger="meeting_converter.engines.mimo"):
             result = engine._call_api("data:audio/wav;base64,AAAA", "zh")
 
         assert result == "ok after retry"
@@ -158,12 +179,12 @@ class TestMiMoBoundaryDiagnostics:
             base_url="https://mimo.invalid/v1/chat/completions",
         )
         mocker.patch(
-            "engines.mimo.urllib.request.urlopen",
+            "meeting_converter.engines.mimo.urllib.request.urlopen",
             side_effect=[_http_error(500), _http_error(500), _http_error(500)],
         )
         mocker.patch("time.sleep")
 
-        with caplog.at_level(logging.DEBUG, logger="engines.mimo"):
+        with caplog.at_level(logging.DEBUG, logger="meeting_converter.engines.mimo"):
             with pytest.raises(EngineError) as caught:
                 engine._call_api("data:audio/wav;base64,AAAA", "zh")
 
@@ -197,7 +218,7 @@ class TestMiMoBoundaryDiagnostics:
             base_url="https://mimo.invalid/v1/chat/completions",
         )
         mocker.patch(
-            "engines.mimo.urllib.request.urlopen",
+            "meeting_converter.engines.mimo.urllib.request.urlopen",
             side_effect=[
                 urllib.error.URLError(TimeoutError(VENDOR_BODY)),
                 urllib.error.URLError(TimeoutError(VENDOR_BODY)),
@@ -218,8 +239,7 @@ class TestMiMoBoundaryDiagnostics:
         _assert_no_secret("".join(traceback.format_exception(error)))
 
     def test_deep_transport_chain_keeps_timeout_in_bounded_projections(self, mocker):
-        from core.feedback import _exception_cause_chain
-        from engines.fallback import _cause_types as fallback_cause_types
+        from meeting_converter.core.error_attribution import cause_types as _exception_cause_chain
 
         chain = [ValueError(), NameError(), SyntaxError(), LookupError(),
                  KeyError(), TypeError(), OverflowError()]
@@ -227,7 +247,7 @@ class TestMiMoBoundaryDiagnostics:
             current.__cause__ = cause
         upstream = urllib.error.URLError(TimeoutError(VENDOR_BODY))
         upstream.__cause__ = chain[0]
-        mocker.patch("engines.mimo.urllib.request.urlopen", side_effect=upstream)
+        mocker.patch("meeting_converter.engines.mimo.urllib.request.urlopen", side_effect=upstream)
         mocker.patch("time.sleep")
 
         engine = MiMoEngine(api_key=SYNTHETIC_KEY)
@@ -252,7 +272,7 @@ class TestMiMoBoundaryDiagnostics:
             base_url="https://mimo.invalid/v1/chat/completions",
         )
         mocker.patch(
-            "engines.mimo.urllib.request.urlopen",
+            "meeting_converter.engines.mimo.urllib.request.urlopen",
             side_effect=[ProviderError(VENDOR_BODY)] * 3,
         )
         mocker.patch("time.sleep")
@@ -267,8 +287,7 @@ class TestMiMoBoundaryDiagnostics:
         _assert_no_secret(str(error))
 
     def test_projection_only_trusts_engine_error_cause_types(self):
-        from core.feedback import _exception_cause_chain
-        from engines.fallback import _cause_types as fallback_cause_types
+        from meeting_converter.core.error_attribution import cause_types as _exception_cause_chain
 
         class Spoof(Exception):
             cause_types = ["Fake"]

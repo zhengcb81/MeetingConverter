@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from engines.base import Segment, TranscriptionResult
-from engines.whisper import WhisperEngine
+from meeting_converter.engines.base import Segment, TranscriptionResult
+from meeting_converter.engines.whisper import WhisperEngine
 
 
 class TestWhisperEngineTranscribe:
@@ -72,7 +72,7 @@ class TestWhisperEngineTranscribe:
         assert args[0] == str(tmp_path / "fake.mp3")
 
     def test_implements_engine_protocol(self, mock_whisper_model):
-        from engines.base import TranscriptionEngine
+        from meeting_converter.engines.base import TranscriptionEngine
 
         engine = WhisperEngine(mock_whisper_model)
         assert isinstance(engine, TranscriptionEngine)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from translator import apply_corrections
+from meeting_converter.translation.translator import apply_corrections
 
 
 class TestApplyCorrectionsBasic:
@@ -68,13 +68,13 @@ class TestCleanOutputSimplified:
     """P3.4: _clean_output 仅 trim，不再误删合法翻译。"""
 
     def test_normal_translation_preserved(self, sample_config):
-        from translator import Translator
+        from meeting_converter.translation.translator import Translator
 
         t = Translator(sample_config)
         assert t._clean_output("这是一段正常翻译") == "这是一段正常翻译"
 
     def test_starts_with_jiehe_preserved(self, sample_config):
-        from translator import Translator
+        from meeting_converter.translation.translator import Translator
 
         t = Translator(sample_config)
         assert (
@@ -82,20 +82,20 @@ class TestCleanOutputSimplified:
         )
 
     def test_starts_with_step_preserved(self, sample_config):
-        from translator import Translator
+        from meeting_converter.translation.translator import Translator
 
         t = Translator(sample_config)
         assert t._clean_output("第一步：分析财务数据") == "第一步：分析财务数据"
 
     def test_empty_returns_empty(self, sample_config):
-        from translator import Translator
+        from meeting_converter.translation.translator import Translator
 
         t = Translator(sample_config)
         assert t._clean_output("") == ""
         assert t._clean_output(None) == ""
 
     def test_whitespace_stripped(self, sample_config):
-        from translator import Translator
+        from meeting_converter.translation.translator import Translator
 
         t = Translator(sample_config)
         assert t._clean_output("  \n 翻译结果  \n") == "翻译结果"

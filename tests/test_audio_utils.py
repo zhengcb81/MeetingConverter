@@ -9,8 +9,8 @@ from subprocess import CompletedProcess
 
 import pytest
 
-import audio_utils
-from audio_utils import (
+import meeting_converter.audio.audio_utils as audio_utils
+from meeting_converter.audio.audio_utils import (
     detect_format,
     estimate_base64_size_mb,
     _parse_silence_starts,
@@ -18,7 +18,7 @@ from audio_utils import (
     get_audio_duration,
     split_by_silence,
 )
-from exceptions import AudioProcessError, EngineError
+from meeting_converter.core.exceptions import AudioProcessError, EngineError
 
 
 class TestDetectFormat:
@@ -87,7 +87,7 @@ class TestChooseSplitPoints:
 
 class TestGetAudioDuration:
     def test_calls_ffprobe(self, mocker):
-        mock_run = mocker.patch("audio_utils.subprocess.run")
+        mock_run = mocker.patch("meeting_converter.audio.audio_utils.subprocess.run")
         mock_run.return_value = CompletedProcess(["ffprobe"], 0, stdout=b"123.45\n")
         dur = get_audio_duration("fake.mp3")
         assert dur == 123.45
@@ -121,7 +121,7 @@ class TestGetAudioDuration:
 
     @pytest.mark.parametrize("output", [b"unknown", b"nan", b"-1"])
     def test_rejects_invalid_duration_from_successful_ffprobe(self, mocker, output):
-        mocker.patch("audio_utils.subprocess.run", return_value=CompletedProcess(
+        mocker.patch("meeting_converter.audio.audio_utils.subprocess.run", return_value=CompletedProcess(
             ["ffprobe"], 0, stdout=output
         ))
         with pytest.raises(AudioProcessError, match="ffprobe"):
@@ -132,8 +132,8 @@ class TestSplitBySilence:
     def test_short_audio_no_split(self, mocker, tmp_path):
         f = tmp_path / "short.mp3"
         f.write_bytes(b"\x00" * 1024)
-        mocker.patch("audio_utils.get_audio_duration", return_value=60.0)
-        mocker.patch("audio_utils._estimate_max_chunk_duration", return_value=120.0)
+        mocker.patch("meeting_converter.audio.audio_utils.get_audio_duration", return_value=60.0)
+        mocker.patch("meeting_converter.audio.audio_utils._estimate_max_chunk_duration", return_value=120.0)
         result = split_by_silence(f)
         assert len(result) == 1
         assert result[0] == (f, 0.0, 60.0)
@@ -141,9 +141,9 @@ class TestSplitBySilence:
     def test_long_audio_splits(self, mocker, tmp_path):
         f = tmp_path / "long.mp3"
         f.write_bytes(b"\x00" * (10 * 1024 * 1024))
-        mocker.patch("audio_utils.get_audio_duration", return_value=300.0)
-        mocker.patch("audio_utils._estimate_max_chunk_duration", return_value=100.0)
-        mocker.patch("audio_utils.tempfile.tempdir", str(tmp_path))
+        mocker.patch("meeting_converter.audio.audio_utils.get_audio_duration", return_value=300.0)
+        mocker.patch("meeting_converter.audio.audio_utils._estimate_max_chunk_duration", return_value=100.0)
+        mocker.patch("meeting_converter.audio.audio_utils.tempfile.tempdir", str(tmp_path))
 
         def run(args, **kwargs):
             if "silencedetect=noise=-30dB:d=0.5" in args:
@@ -153,7 +153,7 @@ class TestSplitBySilence:
             Path(args[-1]).write_bytes(b"synthetic chunk")
             return CompletedProcess(args, 0, stderr=b"")
 
-        mocker.patch("audio_utils.subprocess.run", side_effect=run)
+        mocker.patch("meeting_converter.audio.audio_utils.subprocess.run", side_effect=run)
         result = split_by_silence(f)
         assert len(result) >= 2
         assert result[0][1] == 0.0
@@ -163,9 +163,9 @@ class TestSplitBySilence:
     def test_failed_ffmpeg_discards_only_owned_files(self, mocker, tmp_path, failed_stage):
         source = tmp_path / "source.mp3"
         source.write_bytes(b"synthetic original")
-        mocker.patch("audio_utils.tempfile.tempdir", str(tmp_path))
-        mocker.patch("audio_utils.get_audio_duration", return_value=10.0)
-        mocker.patch("audio_utils._estimate_max_chunk_duration", return_value=5.0)
+        mocker.patch("meeting_converter.audio.audio_utils.tempfile.tempdir", str(tmp_path))
+        mocker.patch("meeting_converter.audio.audio_utils.get_audio_duration", return_value=10.0)
+        mocker.patch("meeting_converter.audio.audio_utils._estimate_max_chunk_duration", return_value=5.0)
         cut_calls = []
 
         def run(args, **kwargs):
@@ -178,7 +178,7 @@ class TestSplitBySilence:
                 return CompletedProcess(args, 0, stderr=b"")
             return CompletedProcess(args, int(failed_stage == "cut"), stderr=b"")
 
-        mocker.patch("audio_utils.subprocess.run", side_effect=run)
+        mocker.patch("meeting_converter.audio.audio_utils.subprocess.run", side_effect=run)
         with pytest.raises(EngineError, match="ffmpeg"):
             split_by_silence(source)
         assert source.read_bytes() == b"synthetic original"

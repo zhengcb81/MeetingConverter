@@ -90,7 +90,7 @@ class BrokenFallbackFactory:
 
 
 def _fixture_result():
-    from engines.base import Segment, TranscriptionResult
+    from meeting_converter.engines.base import Segment, TranscriptionResult
 
     return TranscriptionResult(
         language="en",
@@ -182,9 +182,9 @@ def _mimo_transport(root: Path, scenario: str):
 
 def _install(repo: Path, root: Path, scenario: str):
     """按场景注入边界替身；返回额外 CLI 参数。"""
-    sys.path.insert(0, str(repo))
-    import transcribe
-    from engines.fallback import FallbackEngine
+    sys.path.insert(0, str(repo / "src"))
+    import meeting_converter.cli.transcribe_command as transcribe
+    from meeting_converter.engines.fallback import FallbackEngine
 
     # 配置边界：隔离的临时配置，不含真实密钥。
     transcribe.load_config = lambda: {"isolated_fixture": True}
@@ -240,8 +240,8 @@ def _install(repo: Path, root: Path, scenario: str):
         "mimo-pause-body",
     ):
         # 真实 MiMoEngine + 确定性 transport：不访问网络、不外发音频。
-        import engines.mimo as mimo_module
-        from engines.mimo import MiMoEngine
+        import meeting_converter.engines.mimo as mimo_module
+        from meeting_converter.engines.mimo import MiMoEngine
 
         time.sleep = lambda _seconds: None  # 固定重试退避，测试不真等 6 秒
         mimo_module.get_audio_duration = lambda _path, *, timeout: 1.0
@@ -256,7 +256,7 @@ def _install(repo: Path, root: Path, scenario: str):
             engine = mimo
     elif scenario == "translation-failure":
         # 翻译替身放在外部传输边界；引擎照常替换，不提前返回。
-        from exceptions import TranslationError
+        from meeting_converter.core.exceptions import TranslationError
 
         class FailingTranslator:
             model = "fixture-translator"
@@ -280,7 +280,7 @@ def main() -> None:
         raise SystemExit("usage: f4_child_runner.py --child REPO ROOT SCENARIO [CLI...]")
     repo, root, scenario = Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
     extra = _install(repo, root, scenario)
-    import transcribe
+    import meeting_converter.cli.transcribe_command as transcribe
 
     source = root / "audio.wav"
     output = root / "out"

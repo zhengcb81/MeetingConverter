@@ -6,8 +6,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from engines.base import TranscriptionResult, UnsupportedFormatError
-from engines.fallback import FallbackEngine
+from meeting_converter.engines.base import TranscriptionResult, UnsupportedFormatError
+from meeting_converter.engines.fallback import FallbackEngine
 
 
 class TestFallbackEngine:

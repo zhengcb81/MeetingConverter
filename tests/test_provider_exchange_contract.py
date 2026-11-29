@@ -8,11 +8,11 @@ import urllib.request
 
 import pytest
 
-from core.feedback import FEEDBACK_STATE_ROOT_ENV
-from core.local_diagnostics import cli_diagnostics
-from engines.mimo import MiMoEngine
-from exceptions import TranslationError
-from translator import Translator
+from meeting_converter.feedback.feedback_runtime import FEEDBACK_STATE_ROOT_ENV
+from meeting_converter.feedback.local_diagnostics import cli_diagnostics
+from meeting_converter.engines.mimo import MiMoEngine
+from meeting_converter.core.exceptions import TranslationError
+from meeting_converter.translation.translator import Translator
 
 
 class _Response(BytesIO):
@@ -83,7 +83,7 @@ def test_translation_does_not_retry_after_success_headers_when_body_is_unusable(
 
 
 def test_local_log_binds_source_fingerprint_separately_from_projection_version(tmp_path, monkeypatch):
-    from core import local_diagnostics
+    from meeting_converter.feedback import local_diagnostics
 
     monkeypatch.setenv(FEEDBACK_STATE_ROOT_ENV, str(tmp_path))
     with cli_diagnostics("synthetic-source"):

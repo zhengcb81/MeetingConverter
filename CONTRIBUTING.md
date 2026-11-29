@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from engines.base import Segment, TranscriptionResult, TranscriptionEngine
+from meeting_converter.engines.base import Segment, TranscriptionResult, TranscriptionEngine
 
 
 class NewEngine:
@@ -54,7 +54,7 @@ class NewEngine:
 在 `engines/factory.py` 中添加：
 
 ```python
-from engines.new_engine import NewEngine
+from meeting_converter.engines.new_engine import NewEngine
 
 def create_engine(engine_type, config, ...):
     ...
@@ -81,7 +81,7 @@ def create_engine(engine_type, config, ...):
 创建 `tests/test_new_engine.py`：
 
 ```python
-from engines.new_engine import NewEngine
+from meeting_converter.engines.new_engine import NewEngine
 
 def test_transcribe():
     engine = NewEngine(api_key="test", base_url="https://test.com")
@@ -117,7 +117,7 @@ class NewTranslator:
 
 ### 2. 集成到 transcribe_one
 
-在 `core/pipeline.py` 中修改翻译器创建逻辑。
+在 `src/meeting_converter/pipeline/pipeline.py` 中修改翻译器创建逻辑。
 
 ## 代码风格
 
@@ -171,8 +171,8 @@ import time
 
 import pytest
 
-from engines.base import Segment
-from translator import Translator
+from meeting_converter.engines.base import Segment
+from meeting_converter.translation.translator import Translator
 ```
 
 ## 提交规范

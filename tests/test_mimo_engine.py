@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from engines.base import TranscriptionResult, UnsupportedFormatError
-from engines.mimo import MiMoEngine
+from meeting_converter.engines.base import TranscriptionResult, UnsupportedFormatError
+from meeting_converter.engines.mimo import MiMoEngine
 
 
 class TestMiMoInit:
@@ -77,13 +77,13 @@ class TestCallApi:
         mock_ctx = MagicMock()
         mock_ctx.__enter__ = MagicMock(return_value=mock_resp)
         mock_ctx.__exit__ = MagicMock(return_value=False)
-        mocker.patch("engines.mimo.urllib.request.urlopen", return_value=mock_ctx)
+        mocker.patch("meeting_converter.engines.mimo.urllib.request.urlopen", return_value=mock_ctx)
         result = eng._call_api("data:audio/wav;base64,abc", "zh")
         assert result == "识别结果文本"
 
     def test_api_key_header(self, mocker):
         eng = MiMoEngine(api_key="my-secret-key")
-        mock_req = mocker.patch("engines.mimo.urllib.request.Request")
+        mock_req = mocker.patch("meeting_converter.engines.mimo.urllib.request.Request")
         mock_resp = MagicMock()
         mock_resp.read.return_value = json.dumps(
             {"choices": [{"message": {"content": "x"}}]}
@@ -91,7 +91,7 @@ class TestCallApi:
         mock_ctx = MagicMock()
         mock_ctx.__enter__ = MagicMock(return_value=mock_resp)
         mock_ctx.__exit__ = MagicMock(return_value=False)
-        mocker.patch("engines.mimo.urllib.request.urlopen", return_value=mock_ctx)
+        mocker.patch("meeting_converter.engines.mimo.urllib.request.urlopen", return_value=mock_ctx)
         eng._call_api("data", None)
         headers = mock_req.call_args[1]["headers"]
         assert headers["api-key"] == "my-secret-key"
@@ -115,8 +115,8 @@ class TestTranscribe:
     def test_supported_format_returns_result(self, mocker, audio_file):
         eng = MiMoEngine(api_key="key")
         mocker.patch.object(eng, "_call_api", return_value="营收增长30%。利润提升。")
-        mocker.patch("engines.mimo.get_audio_duration", return_value=60.0)
-        mocker.patch("engines.mimo.estimate_base64_size_mb", return_value=0.001)
+        mocker.patch("meeting_converter.engines.mimo.get_audio_duration", return_value=60.0)
+        mocker.patch("meeting_converter.engines.mimo.estimate_base64_size_mb", return_value=0.001)
         result = eng.transcribe(str(audio_file), language="zh")
         assert isinstance(result, TranscriptionResult)
         assert result.language == "zh"
@@ -126,11 +126,11 @@ class TestTranscribe:
         assert "营收增长" in result.segments[0].text
 
     def test_probe_failure_does_not_send_audio(self, mocker, audio_file):
-        from exceptions import AudioProcessError
+        from meeting_converter.core.exceptions import AudioProcessError
 
         engine = MiMoEngine(api_key="synthetic-key")
         probe = AudioProcessError("bad audio", "duration_probe", 1)
-        mocker.patch("engines.mimo.get_audio_duration", side_effect=probe)
+        mocker.patch("meeting_converter.engines.mimo.get_audio_duration", side_effect=probe)
         call_api = mocker.patch.object(engine, "_call_api")
 
         with pytest.raises(AudioProcessError):
@@ -140,8 +140,8 @@ class TestTranscribe:
     def test_auto_language_returns_auto(self, mocker, audio_file):
         eng = MiMoEngine(api_key="key")
         mocker.patch.object(eng, "_call_api", return_value="文本")
-        mocker.patch("engines.mimo.get_audio_duration", return_value=10.0)
-        mocker.patch("engines.mimo.estimate_base64_size_mb", return_value=0.001)
+        mocker.patch("meeting_converter.engines.mimo.get_audio_duration", return_value=10.0)
+        mocker.patch("meeting_converter.engines.mimo.estimate_base64_size_mb", return_value=0.001)
         result = eng.transcribe(str(audio_file))
         assert result.language == "auto"
 
@@ -153,12 +153,12 @@ class TestTranscribe:
         chunk1.write_bytes(b"\x00")
         chunk2 = tmp_path / "chunk1.mp3"
         chunk2.write_bytes(b"\x00")
-        mocker.patch("engines.mimo.estimate_base64_size_mb", return_value=12.0)
+        mocker.patch("meeting_converter.engines.mimo.estimate_base64_size_mb", return_value=12.0)
         mocker.patch(
-            "engines.mimo.split_by_silence",
+            "meeting_converter.engines.mimo.split_by_silence",
             return_value=[(chunk1, 0.0, 100.0), (chunk2, 100.0, 200.0)],
         )
-        mocker.patch("engines.mimo.get_audio_duration", return_value=200.0)
+        mocker.patch("meeting_converter.engines.mimo.get_audio_duration", return_value=200.0)
         mocker.patch.object(eng, "_call_api", side_effect=["第一段。", "第二段。"])
         result = eng.transcribe(str(f), language="zh")
         assert "第一段" in result.segments[0].text
@@ -169,9 +169,9 @@ class TestTranscribe:
         audio = tmp_path / "mimo_chunk_original.mp3"
         audio.write_bytes(b"synthetic source")
         eng = MiMoEngine(api_key="synthetic-key")
-        mocker.patch("engines.mimo.estimate_base64_size_mb", return_value=12.0)
-        mocker.patch("engines.mimo.split_by_silence", return_value=[(audio, 0.0, 0.5)])
-        mocker.patch("engines.mimo.get_audio_duration", return_value=0.5)
+        mocker.patch("meeting_converter.engines.mimo.estimate_base64_size_mb", return_value=12.0)
+        mocker.patch("meeting_converter.engines.mimo.split_by_silence", return_value=[(audio, 0.0, 0.5)])
+        mocker.patch("meeting_converter.engines.mimo.get_audio_duration", return_value=0.5)
         mocker.patch.object(eng, "_call_api", return_value="转写结果。")
         assert eng.transcribe(str(audio)).segments[0].text == "转写结果。"
         assert audio.read_bytes() == b"synthetic source"
