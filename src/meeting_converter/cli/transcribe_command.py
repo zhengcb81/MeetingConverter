@@ -74,7 +74,8 @@ def run_transcription(startup) -> int:
     parser.add_argument(
         "-m",
         "--model",
-        choices=["tiny", "base", "small", "medium", "large-v3", "turbo"],
+        help="Whisper 模型名或本地模型目录（如 large-v3-turbo），"
+             "能力由 faster-whisper/CTranslate2 判定",
     )
     parser.add_argument("-l", "--language", default=None)
     parser.add_argument("--timestamps", action="store_true")
@@ -89,7 +90,11 @@ def run_transcription(startup) -> int:
         "-v", "--verbose", action="store_true", help="详细日志输出"
     )
     parser.add_argument("--device", choices=["cpu", "cuda", "auto"])
-    parser.add_argument("--compute-type", choices=["int8", "float16", "float32"])
+    parser.add_argument(
+        "--compute-type",
+        help="Whisper 计算类型（如 int8_float16/auto），"
+             "能力由 faster-whisper/CTranslate2 判定",
+    )
     parser.add_argument(
         "--force", action="store_true", help="强制重新处理已完成的文件"
     )

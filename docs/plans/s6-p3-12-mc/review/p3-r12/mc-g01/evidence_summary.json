@@ -1,0 +1,55 @@
+{
+  "gate_id": "MC-G01",
+  "base_sha": "0cb9861f37478845b1023af8f16fd4583d1908e1",
+  "branch": "codex/s6-p3-r12-mc-remediation",
+  "worktree": "C:/Temp/s6a/mc-r12",
+  "baseline_reproduction": {
+    "command": "python -B child_baseline.py C:/Temp/s6a/mc-r12 C:/Temp/s6a/mc-g01/baseline --model large-v3-turbo --compute-type int8_float16",
+    "exit_code": 2,
+    "system_exit_code": "2",
+    "engine_calls": [],
+    "stderr_key_line": "meeting-converter: error: argument -m/--model: invalid choice: 'large-v3-turbo' (choose from tiny, base, small, medium, large-v3, turbo)",
+    "private_console_verified": true
+  },
+  "red_run": {
+    "receipt": "red_run_receipt.json",
+    "result": "6 failed, 3 passed in 14.41s",
+    "failed": [
+      "test_large_v3_turbo_int8_float16_reach_the_engine_owner",
+      "test_distil_large_v3_and_compute_auto_reach_the_engine_owner",
+      "test_local_model_directory_reaches_the_engine_owner",
+      "test_cli_flags_override_the_configured_defaults",
+      "test_engine_rejected_compute_type_surfaces_native_diagnostic",
+      "test_engine_rejected_model_surfaces_native_diagnostic"
+    ],
+    "passed_at_base": [
+      "test_original_choice_values_still_accepted",
+      "test_absent_flags_still_use_the_packaged_defaults",
+      "test_config_file_alone_can_select_new_model_and_compute_type"
+    ]
+  },
+  "green_run": {
+    "receipt": "green_run_receipt.json",
+    "command": "python -B -m pytest -q tests/test_s6_transcribe_backend_options.py tests/test_transcribe_integration.py",
+    "result": "20 passed in 20.33s",
+    "exit_code": 0,
+    "private_console_verified": true
+  },
+  "zero_residue_grep": {
+    "pattern": "choices=\\[\"tiny\"|choices=\\[\"int8\"|paragraph_max_chars.*<\\s*100",
+    "path": "src/meeting_converter/",
+    "hits": 0,
+    "grep_exit_code": 1
+  },
+  "public_entry": {
+    "executable": "C:/Miniconda/Scripts/meeting-converter.exe",
+    "installed_as": "meetingconverter 2.0.0 (pip -e --no-deps --no-build-isolation)",
+    "cwd": "C:/Temp/s6a/mc-g01/public_entry (outside source tree)",
+    "stub": "local faster_whisper.py double on PYTHONPATH, no network, no model download",
+    "args": ["audio.wav", "-o", "out", "--engine", "whisper", "--no-translate", "--model", "large-v3-turbo", "--compute-type", "int8_float16"],
+    "exit_code": 0,
+    "private_console_verified": true,
+    "engine_owner_received": {"kind": "local_engine", "model": "large-v3-turbo", "device": "cpu", "compute_type": "int8_float16"},
+    "output": "out/audio_原文.txt produced, 失败:0"
+  }
+}
