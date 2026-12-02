@@ -209,6 +209,21 @@ def test_cli_flags_override_the_configured_defaults(tmp_path):
     assert _engine_calls(result)[0]["compute_type"] == "int8_float16"
 
 
+def test_cli_partial_override_falls_back_to_configured_values(tmp_path):
+    config = {"whisper_model": "medium", "whisper_device": "cpu",
+              "whisper_compute_type": "int8_float16"}
+    _, result = _run_options_child(
+        tmp_path, "--engine", "whisper", "--no-translate",
+        "--model", "large-v3-turbo",
+        config=config,
+    )
+    assert result["exit_code"] == 0, result
+    assert _engine_calls(result)[0] == {
+        "kind": "local_engine", "model": "large-v3-turbo",
+        "device": "cpu", "compute_type": "int8_float16",
+    }
+
+
 def test_config_file_alone_can_select_new_model_and_compute_type(tmp_path):
     config = {"whisper_model": "large-v3-turbo", "whisper_compute_type": "int8_float16"}
     _, result = _run_options_child(tmp_path, "--engine", "whisper", "--no-translate",
@@ -218,6 +233,20 @@ def test_config_file_alone_can_select_new_model_and_compute_type(tmp_path):
         "kind": "local_engine", "model": "large-v3-turbo",
         "device": "cpu", "compute_type": "int8_float16",
     }
+
+
+# --- 守门未越界：本卡只放开 --model/--compute-type，其余 argparse 门禁原样保留 ---
+
+
+def test_invalid_device_value_is_still_rejected_by_argparse(tmp_path):
+    process, result = _run_options_child(
+        tmp_path, "--engine", "whisper", "--no-translate",
+        "--device", "tpu",
+    )
+    assert result["exit_code"] == 2, (result, process.stderr)
+    assert result["exit_kind"] == "SystemExit"
+    assert _engine_calls(result) == []
+    assert "invalid choice: 'tpu'" in process.stderr
 
 
 # --- 失败反例：引擎确实不支持的值必须得到原生诊断，绝不假装转写成功 ---
