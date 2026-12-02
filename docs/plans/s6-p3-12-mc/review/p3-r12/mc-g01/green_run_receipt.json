@@ -1,0 +1,8 @@
+{
+  "bootstrap_pid": 14108,
+  "child_pid": 15684,
+  "private_console_verified": true,
+  "exit_code": 0,
+  "stdout": "....................                                                     [100%]\r\n20 passed in 20.33s\r\n",
+  "stderr": ""
+}
