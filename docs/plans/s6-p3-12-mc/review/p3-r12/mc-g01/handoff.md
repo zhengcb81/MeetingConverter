@@ -9,7 +9,7 @@
 | harness 卡 | `harness_lanes/g8-mc-engine-options.md` |
 | 旧版 SHA（基线） | `0cb9861f37478845b1023af8f16fd4583d1908e1`（`master` 发布基线） |
 | 源码 SHA（候选） | `21ce3457e5a45218764a6b9a6efe3bba65cfee3e`（工作树 `C:/Temp/s6a/mc-r12`，分支 `codex/s6-p3-r12-mc-remediation`） |
-| 分支 / PR | `codex/s6-p3-r12-mc-remediation`（候选待 ROOT 签收；PR 由 ROOT 协调合并时开，未入主线） |
+| 分支 / PR | `codex/s6-p3-r12-mc-remediation`，[PR #7](https://github.com/zhengcb81/MeetingConverter/pull/7) 已合入 `master` 的 `65937a38092b3d8b5298cd76803b1a3947abcda4` |
 | 独审 | **PASS**（独立 agent 从冻结提交冷复跑，回执：[review_receipt.md](review_receipt.md)） |
 
 ## 变更内容
@@ -59,4 +59,4 @@
 - [x] 源码目录以外公开入口复验
 - [x] 独审 PASS
 - [x] 候选提交并推送（分支 `codex/s6-p3-r12-mc-remediation`，SHA `21ce3457`）
-- [ ] ROOT 签收并协调合并入主线（未入主线）
+- [x] ROOT 签收并并线；冷复跑结果见[最终源码独审](independent-owner-review.md)。
