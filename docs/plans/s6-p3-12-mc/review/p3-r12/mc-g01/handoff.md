@@ -4,7 +4,7 @@
 
 | 项 | 值 |
 |---|---|
-| 门禁 ID | `MC-G01`（REMOVE，[门禁台账](../../../../../plans/ecosystem-quality-audit-2026-11-27/p3-runtime-gate-relaxation.md) M12 第 1 条） |
+| 门禁 ID | `MC-G01`（REMOVE 类；门禁台账：company-wiki 仓 `docs/plans/ecosystem-quality-audit-2026-11-27/p3-runtime-gate-relaxation.md` M12 第 1 行，跨仓无法相对链接） |
 | 所属整卡 | P3-R12 MeetingConverter 第一梯队返工卡（`p3-r12-mc-remediation.md`） |
 | harness 卡 | `harness_lanes/g8-mc-engine-options.md` |
 | 旧版 SHA（基线） | `0cb9861f37478845b1023af8f16fd4583d1908e1`（`master` 发布基线） |
@@ -15,7 +15,7 @@
 ## 变更内容
 
 1. `src/meeting_converter/cli/transcribe_command.py`：删除 `-m/--model` 的 `choices=["tiny","base","small","medium","large-v3","turbo"]` 与 `--compute-type` 的 `choices=["int8","float16","float32"]`，改为开放参数并注明能力由 faster-whisper/CTranslate2 判定。`--device`/`--engine` 的 choices 未动（其他 owner 范围）。
-2. 新增 `tests/test_s6_transcribe_backend_options.py`（12 用例，全部零网络、零下载、零付费、tmp_path 隔离、引擎替身记录最终入参）。
+2. 新增 `tests/test_s6_transcribe_backend_options.py`（12 用例，全部零网络、零下载、零付费、tmp_path 隔离、引擎替身记录最终入参）。替身沿用本仓既有子进程内嵌 faster_whisper 双身模式（`tests/test_config_cli.py` 的 `CLI_CHILD`）；conftest 的 `mock_whisper_model`（MagicMock）无法跨越子进程边界，故在子进程内按同一模式复刻，记录最终入参并实现"拒绝值抛 ValueError"的注入点。
 3. 证据目录 `docs/plans/s6-p3-12-mc/review/p3-r12/mc-g01/`：`evidence_summary.json`、`red_run_receipt.json`、`green_run_receipt.json`、`green_run_receipt_r2.json`、`review_receipt.md`。
 
 ## 旧版复现（RED 依据，基线 0cb9861f）
@@ -29,7 +29,7 @@
 
 | 命令 | 退出码 | 结果 |
 |---|---|---|
-| `python -B -m pytest -q tests/test_s6_transcribe_backend_options.py tests/test_transcribe_integration.py`（各自 tmp 临时根） | 0 | **22 passed**（终版；初版 20 passed，独审建议后补 2 例） |
+| `python -B -m pytest -q tests/test_s6_transcribe_backend_options.py tests/test_transcribe_integration.py`（各自 tmp 临时根） | 0 | 初版 **20 passed**（`green_run_receipt.json`）；独审建议补测后终版 **22 passed**（`green_run_receipt_r2.json`） |
 | `git grep -n -E "choices=\[\"tiny\"\|choices=\[\"int8\"" -- src/meeting_converter/` | 1（零命中） | 零残留 |
 | 公开入口 `C:/Miniconda/Scripts/meeting-converter.exe audio.wav -o out --engine whisper --no-translate --model large-v3-turbo --compute-type int8_float16`（cwd 在源码目录以外，本地 faster_whisper 替身经 PYTHONPATH 注入，不访问外部网络） | 0 | 引擎 owner 恰好收到 `model=large-v3-turbo, compute_type=int8_float16`；转写完成、失败 0、产物 `out/audio_原文.txt` |
 
@@ -49,7 +49,7 @@
 ## PWF 回填
 
 - 本卡交接链接：`docs/plans/s6-p3-12-mc/review/p3-r12/mc-g01/handoff.md`（本文件）
-- 整卡 PWF 由总控维护，待 ROOT 签收时回填同一链接。
+- 按派工规则"施工中不写同伴仓、总控文档或生产数据"，harness 不写 wiki 整卡；MeetingConverter 仓内本轮（P3-R12）尚无 PWF 文件。回填链接已在此写明，待总控/ROOT 在主仓 PWF 与本仓 P3-R12 PWF 建立时落入。
 
 ## 状态
 

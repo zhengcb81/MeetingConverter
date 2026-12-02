@@ -1,8 +1,8 @@
-﻿{
-    "bootstrap_pid":  11116,
-    "child_pid":  18352,
-    "private_console_verified":  true,
-    "exit_code":  0,
-    "stdout":  "......................                                                   [100%]\r\n22 passed in 21.92s\r\n",
-    "stderr":  ""
+{
+  "bootstrap_pid": 11116,
+  "child_pid": 18352,
+  "private_console_verified": true,
+  "exit_code": 0,
+  "stdout": "......................                                                   [100%]\r\n22 passed in 21.92s\r\n",
+  "stderr": ""
 }
