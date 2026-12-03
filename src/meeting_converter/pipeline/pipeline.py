@@ -69,7 +69,7 @@ def merge_into_paragraphs(segments_iter, gap_threshold=2.0, max_chars=2000):
                 should_split = True
             elif current.text and current.text[-1] in sentence_enders and cur_len > 100:
                 should_split = True
-            elif cur_len > max_chars:
+            elif cur_len + len(text) > max_chars:
                 should_split = True
 
         if should_split:

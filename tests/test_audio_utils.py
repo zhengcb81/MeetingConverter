@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import wave
 from pathlib import Path
 from subprocess import CompletedProcess
 
@@ -86,16 +87,44 @@ class TestChooseSplitPoints:
 
 
 class TestGetAudioDuration:
-    def test_calls_ffprobe(self, mocker):
+    def test_calls_ffprobe(self, mocker, tmp_path):
+        source = tmp_path / "audio.mp3"
+        source.write_bytes(b"selected bytes")
         mock_run = mocker.patch("meeting_converter.audio.audio_utils.subprocess.run")
-        mock_run.return_value = CompletedProcess(["ffprobe"], 0, stdout=b"123.45\n")
-        dur = get_audio_duration("fake.mp3")
+        mock_run.return_value = CompletedProcess(["ffprobe"], 0, stdout=b'{"format":{"format_name":"mp3","duration":"123.45"},"streams":[{"index":0}]}')
+        dur = get_audio_duration(source)
         assert dur == 123.45
-        assert mock_run.call_args[0][0][0] == "ffprobe"
+        command = mock_run.call_args.args[0]
+        assert command[0] == "ffprobe"
+        assert command[command.index("-protocol_whitelist") + 1] == "fd"
+        assert command[command.index("-i") + 1] == "fd:"
+        assert mock_run.call_args.kwargs["stdin"].name == str(source)
+        assert command[command.index("-enable_drefs") + 1] == "0"
         assert mock_run.call_args.kwargs["timeout"] > 0
 
+    def test_older_ffmpeg_reads_the_same_input_through_a_seekable_cache(self, monkeypatch, tmp_path):
+        source = tmp_path / "audio.wav"
+        with wave.open(str(source), "wb") as recording:
+            recording.setparams((1, 2, 8000, 0, "NONE", "none"))
+            recording.writeframes(bytes(16000))
+        native_run = subprocess.run
+        directories = []
+
+        def old_ffprobe(command, **kwargs):
+            if "fd:" in command:
+                return CompletedProcess(command, 1, stderr=b"fd:: Protocol not found")
+            assert "cache:pipe:0" in command and "cache,pipe" in command
+            directories.append(Path(kwargs["cwd"]))
+            return native_run(command, **kwargs)
+
+        monkeypatch.setattr(subprocess, "run", old_ffprobe)
+        assert get_audio_duration(source) == pytest.approx(1.0)
+        assert len(directories) == 1 and not directories[0].exists()
+
     @pytest.mark.parametrize("entry", ["nonzero", "timeout"])
-    def test_handles_failed_ffprobe_subprocess(self, monkeypatch, entry):
+    def test_handles_failed_ffprobe_subprocess(self, monkeypatch, entry, tmp_path):
+        source = tmp_path / "input.wav"
+        source.write_bytes(b"selected bytes")
         run = subprocess.run
         script = (
             "print(123.45); raise SystemExit(4)" if entry == "nonzero"
@@ -104,28 +133,36 @@ class TestGetAudioDuration:
 
         def substitute_ffprobe(args, **kwargs):
             assert args[0] == "ffprobe"
-            assert kwargs["stdin"] == subprocess.DEVNULL
+            assert kwargs["stdin"].name == str(source)
             assert kwargs["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0)
             return run([sys.executable, "-B", "-c", script], **kwargs)
 
         monkeypatch.setattr(audio_utils.subprocess, "run", substitute_ffprobe)
         with pytest.raises(AudioProcessError, match="ffprobe") as found:
             if entry == "nonzero":
-                get_audio_duration("input.wav")
+                get_audio_duration(source)
             else:
-                get_audio_duration("input.wav", timeout=0.3)
+                get_audio_duration(source, timeout=0.3)
         assert found.value.stage == "duration_probe"
         assert found.value.returncode == (4 if entry == "nonzero" else None)
         if entry == "timeout":
             assert isinstance(found.value.__cause__, subprocess.TimeoutExpired)
 
-    @pytest.mark.parametrize("output", [b"unknown", b"nan", b"-1"])
-    def test_rejects_invalid_duration_from_successful_ffprobe(self, mocker, output):
+    @pytest.mark.parametrize("duration", ["unknown", "nan", "-1", None])
+    def test_rejects_invalid_duration_from_successful_ffprobe(self, mocker, duration, tmp_path):
+        import json
+
+        source = tmp_path / "input.wav"
+        source.write_bytes(b"selected bytes")
+        output = json.dumps({
+            "format": {"format_name": "wav", "duration": duration},
+            "streams": [{"index": 0}],
+        }).encode()
         mocker.patch("meeting_converter.audio.audio_utils.subprocess.run", return_value=CompletedProcess(
             ["ffprobe"], 0, stdout=output
         ))
         with pytest.raises(AudioProcessError, match="ffprobe"):
-            get_audio_duration("input.wav")
+            get_audio_duration(source)
 
 
 class TestSplitBySilence:

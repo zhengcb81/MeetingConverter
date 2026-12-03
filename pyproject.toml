@@ -9,7 +9,7 @@ description = "投资者会议音频转文字引擎"
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.8"
-dependencies = ["faster-whisper>=0.10.0", "PyYAML>=6.0"]
+dependencies = ["av", "faster-whisper>=0.10.0", "numpy", "PyYAML>=6.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0", "pytest-cov>=4.0", "pytest-mock>=3.10", "setuptools>=61.0", "wheel"]

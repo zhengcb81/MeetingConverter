@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import wave
 from pathlib import Path
 from typing import Union
 
@@ -17,6 +18,7 @@ TOKEN_PLAN = "https://token-plan-cn.xiaomimimo.com/v1/chat/completions"
 DEEPSEEK_DEFAULT = "https://api.deepseek.com/v1/chat/completions"
 
 CLI_CHILD = r"""
+import base64
 import builtins
 import json
 import socket
@@ -39,6 +41,7 @@ socket.create_connection = deny_network
 socket.getaddrinfo = deny_network
 
 called = []
+speech_inputs = []
 
 def fake_urlopen(request, *, timeout):
     body = json.loads(request.data)
@@ -46,6 +49,10 @@ def fake_urlopen(request, *, timeout):
     speech = "asr_options" in body
     called.append({"kind": "speech" if speech else "translation",
                    "endpoint": request.full_url, "model": model, "timeout": timeout})
+    if speech:
+        data = body["messages"][0]["content"][0]["input_audio"]["data"]
+        mime, encoded = data.split(",", 1)
+        speech_inputs.append([mime, base64.b64decode(encoded)[:3].hex()])
     assert request.method == "POST"
     content = "Revenue rose during the quarter." if speech else "本季度营收增长。"
     return BytesIO(json.dumps({"choices": [{"message": {"content": content}}]}).encode("utf-8"))
@@ -57,17 +64,21 @@ class WhisperModel:
         called.append({"kind": "local_engine", "model": model,
                        "device": device, "compute_type": compute_type})
 
-    def transcribe(self, *args, **kwargs):
+    def transcribe(self, audio, **kwargs):
+        assert audio.size == 16000 and audio.dtype.name == "float32"
         called.append({"kind": "local_transcription", "language": kwargs["language"]})
-        segment = SimpleNamespace(start=0.0, end=1.0, text="Revenue rose during the quarter.")
+        segments = [
+            SimpleNamespace(start=0.0, end=0.4, text="Revenue rose"),
+            SimpleNamespace(start=0.4, end=1.0, text="during the quarter."),
+        ]
         info = SimpleNamespace(language="en", language_probability=1.0, duration=1.0)
-        return [segment], info
+        return segments, info
 
 sys.modules["faster_whisper"] = SimpleNamespace(WhisperModel=WhisperModel)
 
 import meeting_converter.core.config as config
 import meeting_converter.translation.translator as translator
-import meeting_converter.engines.mimo as mimo
+from meeting_converter.audio import audio_utils
 import meeting_converter.cli.transcribe_command as transcribe
 
 # The standard implicit file lookup uses only the owned test directory for
@@ -75,11 +86,13 @@ import meeting_converter.cli.transcribe_command as transcribe
 config.runtime_root = lambda: root
 probe_timeouts = []
 
-def probe_duration(_path, *, timeout):
-    probe_timeouts.append(timeout)
-    return 1.0
+native_probe = audio_utils._probe_audio
 
-mimo.get_audio_duration = probe_duration
+def probe_duration(path, *, timeout, stage):
+    probe_timeouts.append(timeout)
+    return native_probe(path, timeout=timeout, stage=stage)
+
+audio_utils._probe_audio = probe_duration
 raw_open = builtins.open
 config_path = root / "config.json"
 open_count = 0
@@ -102,17 +115,23 @@ if exit_code == 0 and "--no-translate" not in options:
     except (json.JSONDecodeError, config.ConfigError) as error:
         typed_error = type(error).__name__
 (root / "result.json").write_text(json.dumps({
-    "calls": called, "config_opens": cli_opens, "probe_timeouts": probe_timeouts,
+    "calls": called, "speech_inputs": speech_inputs, "config_opens": cli_opens, "probe_timeouts": probe_timeouts,
     "typed_endpoint": typed_endpoint, "typed_error": typed_error,
 }), encoding="utf-8")
 raise SystemExit(exit_code)
 """
 
 
-def _run_cli(root: Path, config: Union[dict, str], *options: str, expected_code=0) -> dict:
+def _run_cli(root: Path, config: Union[dict, str], *options: str, expected_code=0, media_bytes=None) -> dict:
     config_text = config if isinstance(config, str) else json.dumps(config)
     (root / "config.json").write_text(config_text, encoding="utf-8")
-    (root / "audio.wav").write_bytes(b"synthetic audio bytes")
+    source = root / "audio.wav"
+    if media_bytes is None:
+        with wave.open(str(source), "wb") as sample:
+            sample.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            sample.writeframes(b"\x00\x10" * 16000)
+    else:
+        source.write_bytes(media_bytes)
     env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "TMP", "TEMP")
            if key in os.environ}
     env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8",
@@ -130,7 +149,8 @@ def _run_cli(root: Path, config: Union[dict, str], *options: str, expected_code=
     if expected_code == 0:
         original = (root / "out/audio_原文.txt").read_text(encoding="utf-8").strip().splitlines()
         assert original[0] == "音频文件: audio.wav"
-        assert original[-1] == "Revenue rose during the quarter."
+        body = original[original.index("=" * 60) + 1:]
+        assert "".join("".join(body).split()) == "Revenueroseduringthequarter."
     return result
 
 
@@ -204,6 +224,15 @@ def test_explicit_auto_still_prefers_mimo(tmp_path):
     assert outcome["calls"][0]["kind"] == "speech"
 
 
+def test_short_paragraphs_with_whisper_ignore_unused_provider_settings(tmp_path):
+    result = _run_cli(
+        tmp_path, {"paragraph_max_chars": 50, "deepseek_api_key": "YOUR_API_KEY_HERE",
+                   "mimo_base_url": "unused", "ffprobe_timeout": 0},
+        "--engine", "whisper", "--no-translate", "--language", "en",
+    )
+    assert [call["kind"] for call in result["calls"]] == ["local_engine", "local_transcription"]
+
+
 def test_bad_translation_setting_does_not_discard_transcription_settings(tmp_path):
     config = {
         "transcription_engine": "whisper",
@@ -236,7 +265,7 @@ def test_legacy_config_loader_is_the_owner_export(tmp_path):
     ("{", "JSONDecodeError"),
     ("null", "ConfigError"),
     ([], "ConfigError"),
-    ({"paragraph_max_chars": 1}, "ConfigError"),
+    ({"paragraph_max_chars": 0}, "ConfigError"),
 ])
 def test_invalid_config_rejects_before_work(tmp_path, config, error_type):
     result = _run_cli(
@@ -252,3 +281,66 @@ def test_invalid_config_rejects_before_work(tmp_path, config, error_type):
     assert started["exit_code"] == 1
     assert started["invocations"] == {"engine_started": False, "translation_attempted": False}
     assert started["errors"][0]["error_type"] == error_type
+
+
+def test_cli_records_media_decoder_failure_without_invoking_model(tmp_path):
+    outcome = _run_cli(
+        tmp_path, {}, "--engine", "whisper", "--no-translate", "--language", "en",
+        expected_code=1, media_bytes=b"This is an ordinary text note.",
+    )
+    assert [call["kind"] for call in outcome["calls"]] == ["local_engine"]
+    assert (tmp_path / "audio.wav").read_bytes() == b"This is an ordinary text note."
+    assert not list((tmp_path / "out").glob("*.txt"))
+    details, = (tmp_path / "feedback").glob("*.details.jsonl")
+    finished = next(entry for entry in map(json.loads, details.read_text(encoding="utf-8").splitlines())
+                    if entry.get("phase") == "finished")
+    recorded, = [error for error in finished["errors"] if error.get("error_type") == "AudioProcessError"]
+    assert (recorded["process"], recorded["process_step"]) == ("pyav", "prepare_media")
+
+
+@pytest.mark.parametrize(("engine", "container"), [("mimo", "w64"), ("whisper", "wv")])
+def test_cli_reads_a_self_contained_recording_by_content(tmp_path, engine, container):
+    waveform = tmp_path / "tone.wav"
+    with wave.open(str(waveform), "wb") as source:
+        source.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        source.writeframes(bytes(32000))
+    media = tmp_path / "capture"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-i", str(waveform), "-f", container, str(media)],
+        stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=15,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    original = media.read_bytes()
+    result = _run_cli(tmp_path, {"mimo_api_key": "offline", "paragraph_max_chars": 50},
+                      "--engine", engine, "--language", "en", "--no-translate", media_bytes=original)
+    if engine == "mimo":
+        assert result["speech_inputs"] == [["data:audio/mpeg;base64", b"ID3".hex()]]
+    else:
+        assert [call["kind"] for call in result["calls"]] == ["local_engine", "local_transcription"]
+    assert (tmp_path / "audio.wav").read_bytes() == original
+
+
+@pytest.mark.parametrize("engine", ["mimo", "whisper"])
+def test_cli_only_reads_the_selected_recording(tmp_path, engine):
+    other = tmp_path / "second.wav"
+    with wave.open(str(other), "wb") as source:
+        source.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        source.writeframes(bytes(32000))
+    playlist = b"ffconcat version 1.0\nfile 'second.wav'\n"
+    result = _run_cli(tmp_path, {"mimo_api_key": "offline"}, "--engine", engine, "--no-translate",
+                      expected_code=1, media_bytes=playlist)
+    assert [call["kind"] for call in result["calls"]] == (["local_engine"] if engine == "whisper" else [])
+    assert not list((tmp_path / "out").glob("*.txt"))
+
+
+@pytest.mark.parametrize("engine", ["mimo", "whisper"])
+def test_cli_uses_the_requested_short_paragraphs_in_the_output(tmp_path, engine):
+    _run_cli(tmp_path, {"mimo_api_key": "offline", "paragraph_max_chars": 20},
+             "--engine", engine, "--language", "en", "--no-translate")
+    original = (tmp_path / "out/audio_原文.txt").read_text(encoding="utf-8")
+    body = original.split("=" * 60 + "\n\n", 1)[1]
+    paragraphs = [p.strip() for p in body.split("\n\n") if p.strip()]
+    assert len(paragraphs) > 1
+    assert all(len(p) <= 20 for p in paragraphs)
+    if engine == "whisper":
+        assert paragraphs == ["Revenue rose", "during the quarter."]

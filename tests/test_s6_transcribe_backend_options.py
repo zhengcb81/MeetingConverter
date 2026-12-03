@@ -28,6 +28,7 @@ OPTIONS_CHILD = r"""
 import json
 import socket
 import sys
+import wave
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -77,7 +78,9 @@ import meeting_converter.cli.transcribe_cli as transcribe_cli  # noqa: E402
 
 config.runtime_root = lambda: root
 
-(root / "audio.wav").write_bytes(b"synthetic audio bytes")
+with wave.open(str(root / "audio.wav"), "wb") as recording:
+    recording.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+    recording.writeframes(b"\x00\x10" * 16000)
 sys.argv = ["meeting-converter", str(root / "audio.wav"),
             "-o", str(root / "out"), *options]
 

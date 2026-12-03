@@ -30,6 +30,8 @@ import pytest
 from subprocess_support import fixture_environment, open_child
 from subprocess_support import run_child as run_native
 
+from meeting_converter.feedback.feedback_runtime import feedback_io_path
+
 REPO = Path(__file__).resolve().parents[1]
 RUNNER = Path(__file__).resolve().parent / "f4_child_runner.py"
 
@@ -80,7 +82,7 @@ def _read_jsonl(path: Path) -> list:
 
 def read_deliveries(root: Path, mode: str) -> list:
     """冷读一个目录里的全部交付文件（jsonl + ready + details）。"""
-    directory = delivery_root(root, mode)
+    directory = feedback_io_path(delivery_root(root, mode))
     out = []
     for path in sorted(directory.glob("feedback-*.jsonl")):
         if path.name.endswith(".details.jsonl"):
@@ -98,7 +100,7 @@ def read_deliveries(root: Path, mode: str) -> list:
 
 
 def read_single_out(root: Path) -> dict:
-    path = root / "single" / "out.jsonl"
+    path = feedback_io_path(root / "single" / "out.jsonl")
     return {
         "path": path,
         "rows": _read_jsonl(path),
@@ -883,7 +885,7 @@ class TestDirectStartDelivery:
         assert result["exit"] == 0
         deliveries = read_deliveries(f4_root, "default")
         assert len(deliveries) == 1
-        assert deliveries[0]["path"].parent == f4_root / "state" / "observations"
+        assert deliveries[0]["path"].parent == feedback_io_path(f4_root / "state" / "observations")
 
     def test_out_wins_over_dir(self, f4_root):
         result = run_child(f4_root, "explicit-off", mode="both")

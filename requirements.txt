@@ -1,3 +1,5 @@
 # Checkout runtime dependencies. Use pip install -e '.[dev]' for tests.
+av
 faster-whisper>=0.10.0
+numpy
 PyYAML>=6.0

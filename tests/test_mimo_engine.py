@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import base64
 import json
+import subprocess
+from subprocess import CompletedProcess
+import wave
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
-from meeting_converter.engines.base import TranscriptionResult, UnsupportedFormatError
+from meeting_converter.audio.audio_utils import AudioProbe
+from meeting_converter.core.exceptions import AudioProcessError, EngineError
+from meeting_converter.engines.base import TranscriptionResult
 from meeting_converter.engines.mimo import MiMoEngine
 
 
@@ -105,17 +111,110 @@ class TestTranscribe:
         f.write_bytes(b"\x00" * 1024)
         return f
 
-    def test_unsupported_format_raises(self, audio_file):
-        unsupported = audio_file.with_suffix(".m4a")
-        unsupported.write_bytes(b"\x00" * 1024)
-        eng = MiMoEngine(api_key="key")
-        with pytest.raises(UnsupportedFormatError):
-            eng.transcribe(str(unsupported))
+    def test_invalid_media_never_reaches_provider(self, tmp_path, mocker):
+        source = tmp_path / "invalid.m4a"
+        source.write_bytes(b"this is not audio")
+        engine = MiMoEngine(api_key="fake-key")
+        call = mocker.patch.object(engine, "_call_api")
+        with pytest.raises(AudioProcessError) as caught:
+            engine.transcribe(str(source))
+        assert caught.value.stage == "prepare_media"
+        assert caught.value.process == "ffprobe"
+        assert caught.value.returncode not in (None, 0)
+        call.assert_not_called()
+        assert source.read_bytes() == b"this is not audio"
+
+    @pytest.mark.parametrize(("container", "submitted_suffix", "fail_at_provider"), [
+        (".m4a", ".m4a", False), (".mkv", ".mkv", True),
+        (".m4a", ".mp3", False), (".mkv", ".recording", False), (".mp2", ".mp3", False),
+    ])
+    def test_converts_actual_local_media_and_cleans_its_copy(
+        self, tmp_path, mocker, container, submitted_suffix, fail_at_provider
+    ):
+        waveform = tmp_path / "capture.wav"
+        with wave.open(str(waveform), "wb") as recording:
+            recording.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            recording.writeframes(b"\0\0" * 8000)
+        source = waveform.with_suffix(container)
+        codec = "mp2" if container == ".mp2" else "aac"
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-nostdin", "-i", str(waveform), "-c:a", codec, str(source)],
+            stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if submitted_suffix != container:
+            submitted = source.with_suffix(submitted_suffix)
+            source.rename(submitted)
+            source = submitted
+        original = source.read_bytes()
+        engine = MiMoEngine(api_key="fake-key")
+        encode = mocker.spy(engine, "_encode_audio")
+
+        def offline_response(data, language):
+            assert language == "en"
+            prefix, encoded = data.split(",", 1)
+            assert prefix == "data:audio/mpeg;base64"
+            audio = base64.b64decode(encoded)
+            assert audio.startswith(b"ID3") and audio != original
+            if fail_at_provider:
+                raise EngineError("offline provider failure")
+            return "Quarterly update."
+
+        provider = mocker.patch.object(engine, "_call_api", side_effect=offline_response)
+        if fail_at_provider:
+            with pytest.raises(EngineError, match="offline provider failure"):
+                engine.transcribe(str(source), language="en")
+        else:
+            result = engine.transcribe(str(source), language="en")
+            assert result.duration >= 0.5
+            assert [segment.text for segment in result.segments] == ["Quarterly update."]
+        provider.assert_called_once()
+        converted = Path(encode.call_args.args[0])
+        assert converted != source and converted.suffix == ".mp3"
+        assert not converted.exists() and not converted.parent.exists()
+        assert source.read_bytes() == original
+
+    def test_native_audio_keeps_its_bytes_even_with_an_unknown_suffix(self, tmp_path, mocker):
+        source = tmp_path / "recording.data"
+        with wave.open(str(source), "wb") as recording:
+            recording.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            recording.writeframes(b"\x00\x10" * 8000)
+        original = source.read_bytes()
+        engine = MiMoEngine(api_key="offline-key")
+        provider = mocker.patch.object(engine, "_call_api", return_value="Local verification.")
+        engine.transcribe(str(source))
+        data, _language = provider.call_args.args
+        prefix, audio = data.split(",", 1)
+        assert prefix == "data:audio/wav;base64"
+        assert base64.b64decode(audio) == source.read_bytes() == original
+
+    def test_failed_transcode_removes_partial_copy_and_preserves_source(self, tmp_path, mocker):
+        source = tmp_path / "recording.media"
+        source.write_bytes(b"original fixture bytes")
+        engine = MiMoEngine(api_key="offline-key")
+        mocker.patch("meeting_converter.audio.audio_utils._probe_audio",
+                     return_value=AudioProbe("mov,mp4,m4a,3gp,3g2,mj2", 1.0))
+        mocker.patch("meeting_converter.audio.audio_utils.tempfile.tempdir", str(tmp_path))
+        provider = mocker.patch.object(engine, "_call_api")
+
+        def conversion(command, **kwargs):
+            Path(command[-1]).write_bytes(b"partial transcode")
+            return CompletedProcess(command, 7)
+
+        mocker.patch("meeting_converter.audio.audio_utils.subprocess.run", side_effect=conversion)
+        with pytest.raises(AudioProcessError) as caught:
+            engine.transcribe(str(source))
+        assert (caught.value.process, caught.value.stage, caught.value.returncode) == (
+            "ffmpeg", "prepare_media", 7,
+        )
+        assert list(tmp_path.iterdir()) == [source]
+        assert source.read_bytes() == b"original fixture bytes"
+        provider.assert_not_called()
 
     def test_supported_format_returns_result(self, mocker, audio_file):
         eng = MiMoEngine(api_key="key")
         mocker.patch.object(eng, "_call_api", return_value="营收增长30%。利润提升。")
-        mocker.patch("meeting_converter.engines.mimo.get_audio_duration", return_value=60.0)
+        mocker.patch("meeting_converter.audio.audio_utils._probe_audio", return_value=AudioProbe("mp3", 60.0, "mp3"))
         mocker.patch("meeting_converter.engines.mimo.estimate_base64_size_mb", return_value=0.001)
         result = eng.transcribe(str(audio_file), language="zh")
         assert isinstance(result, TranscriptionResult)
@@ -126,11 +225,9 @@ class TestTranscribe:
         assert "营收增长" in result.segments[0].text
 
     def test_probe_failure_does_not_send_audio(self, mocker, audio_file):
-        from meeting_converter.core.exceptions import AudioProcessError
-
         engine = MiMoEngine(api_key="synthetic-key")
         probe = AudioProcessError("bad audio", "duration_probe", 1)
-        mocker.patch("meeting_converter.engines.mimo.get_audio_duration", side_effect=probe)
+        mocker.patch("meeting_converter.audio.audio_utils._probe_audio", side_effect=probe)
         call_api = mocker.patch.object(engine, "_call_api")
 
         with pytest.raises(AudioProcessError):
@@ -140,7 +237,7 @@ class TestTranscribe:
     def test_auto_language_returns_auto(self, mocker, audio_file):
         eng = MiMoEngine(api_key="key")
         mocker.patch.object(eng, "_call_api", return_value="文本")
-        mocker.patch("meeting_converter.engines.mimo.get_audio_duration", return_value=10.0)
+        mocker.patch("meeting_converter.audio.audio_utils._probe_audio", return_value=AudioProbe("mp3", 10.0, "mp3"))
         mocker.patch("meeting_converter.engines.mimo.estimate_base64_size_mb", return_value=0.001)
         result = eng.transcribe(str(audio_file))
         assert result.language == "auto"
@@ -158,7 +255,7 @@ class TestTranscribe:
             "meeting_converter.engines.mimo.split_by_silence",
             return_value=[(chunk1, 0.0, 100.0), (chunk2, 100.0, 200.0)],
         )
-        mocker.patch("meeting_converter.engines.mimo.get_audio_duration", return_value=200.0)
+        mocker.patch("meeting_converter.audio.audio_utils._probe_audio", return_value=AudioProbe("mp3", 200.0, "mp3"))
         mocker.patch.object(eng, "_call_api", side_effect=["第一段。", "第二段。"])
         result = eng.transcribe(str(f), language="zh")
         assert "第一段" in result.segments[0].text
@@ -171,7 +268,7 @@ class TestTranscribe:
         eng = MiMoEngine(api_key="synthetic-key")
         mocker.patch("meeting_converter.engines.mimo.estimate_base64_size_mb", return_value=12.0)
         mocker.patch("meeting_converter.engines.mimo.split_by_silence", return_value=[(audio, 0.0, 0.5)])
-        mocker.patch("meeting_converter.engines.mimo.get_audio_duration", return_value=0.5)
+        mocker.patch("meeting_converter.audio.audio_utils._probe_audio", return_value=AudioProbe("mp3", 0.5, "mp3"))
         mocker.patch.object(eng, "_call_api", return_value="转写结果。")
         assert eng.transcribe(str(audio)).segments[0].text == "转写结果。"
         assert audio.read_bytes() == b"synthetic source"

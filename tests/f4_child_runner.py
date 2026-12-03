@@ -240,11 +240,12 @@ def _install(repo: Path, root: Path, scenario: str):
         "mimo-pause-body",
     ):
         # 真实 MiMoEngine + 确定性 transport：不访问网络、不外发音频。
+        from meeting_converter.audio import audio_utils
         import meeting_converter.engines.mimo as mimo_module
         from meeting_converter.engines.mimo import MiMoEngine
 
         time.sleep = lambda _seconds: None  # 固定重试退避，测试不真等 6 秒
-        mimo_module.get_audio_duration = lambda _path, *, timeout: 1.0
+        audio_utils._probe_audio = lambda *_args, **_kwargs: audio_utils.AudioProbe("wav", 1.0)
         mimo_module.urllib.request.urlopen = _mimo_transport(root, scenario)
         mimo = MiMoEngine(
             api_key=MIMO_SYNTHETIC_KEY,

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
-from meeting_converter.pipeline.batch import get_audio_files, run_batch
 from meeting_converter.engines.base import Segment, TranscriptionResult
+from meeting_converter.pipeline.batch import get_audio_files, run_batch
 
 
 class TestGetAudioFiles:
@@ -19,11 +18,18 @@ class TestGetAudioFiles:
         assert len(result) == 1
         assert result[0] == f
 
-    def test_non_audio_extension_ignored(self, tmp_path):
-        f = tmp_path / "readme.txt"
-        f.write_text("hello")
-        result = get_audio_files(str(f))
-        assert len(result) == 0
+    def test_explicit_file_reaches_selected_decoder_without_a_filename_gate(self, tmp_path):
+        recording = tmp_path / "recording"
+        recording.write_bytes(b"media")
+        assert get_audio_files(str(recording)) == [recording]
+
+    def test_directory_admits_regular_audio_and_video_case_insensitively(self, tmp_path):
+        names = ["CALL.MP3", "conference.MOV", "mobile.AMR", "recording.mp4", "webinar.mkv", "clip.3gp"]
+        for name in names:
+            (tmp_path / name).touch()
+        (tmp_path / "small.wav").mkdir()
+        (tmp_path / "notes.pdf").touch()
+        assert get_audio_files(str(tmp_path)) == sorted(tmp_path / name for name in names)
 
     def test_directory_with_multiple_formats(self, tmp_path):
         (tmp_path / "a.mp3").write_bytes(b"\x00")
@@ -111,7 +117,6 @@ class TestRunBatch:
     def test_partial_failure(self, audio_files, tmp_output_dir):
         """一个文件成功，一个失败。"""
         call_count = 0
-        original_side_effect = None
 
         def selective_fail(*args, **kwargs):
             nonlocal call_count
