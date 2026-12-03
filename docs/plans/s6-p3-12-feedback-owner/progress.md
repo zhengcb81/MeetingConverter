@@ -40,6 +40,12 @@
 - Windows 重点组 77 项通过。包含真实媒体、旧工具缺少 fd 协议时切换至真实可寻址管道、输出清理、原件保留、短段落、关闭翻译和禁网 CLI。未加载真实模型或使用付费供应商。完整收据保存在 `C:/Temp/s6a/mrvujqwo7x/q.xml`。
 
 - 本机无监听夹具整组在容器修正后一次完成，446 项通过、5 项回环 HTTP 夹具按运行限制由托管 CI 执行。收据为 `C:/Temp/s6a/mrvujqwo7x/w.xml`。随后针对成品段长的两项测试在两个引擎都得到一段，故障保存在 `pr.xml`；修正后配置、工厂和流水线相关 51 项通过，收据为同目录 `pg.xml`。
-- 最终媒体、CLI、供应商诊断 85 项通过，含真实 MPEG Layer II 的错误后缀与编码转换，收据为同目录 `cg.xml`。以上本机分组对应各次修订，不相加作为最终完整矩阵。
-- 最终源码离线构建 wheel SHA-256 `1f8080ebb408860a8870ec45c8dd0b7a1c3de5017c9a2e3cdd71f33a0dd3fc04`。在源码外的安装目录运行真正的 `meeting-converter.exe`，MiMo 将改名 MP3 的 M4A 转为可由独立 FFprobe 识别的 3573 字节 MP3，传输替身收到一次请求；Whisper 从改名的 WavPack 读取 16000 个 float32 样本交给离线模型替身。20 字配置产出分别为 19/12 字与 12/19 字。两个原件 SHA 均相同，临时转换件均回收。原始证据为 `C:/Temp/s6a/mrvujqwo7x/wheel2/proof.json`。
-- 冻结前对 100 个源码、测试和构建配置文件按路径和本机原始字节取 SHA-256，得到 `2c70b207540397292a5404e90ef97fa2c43a0ed2e1d9bc794a358981fad98761`。合并裁定以该候选提交在两平台的完整收据和主线关系为准。[本候选的 PR、双平台检查和合并记录](https://github.com/zhengcb81/MeetingConverter/pulls?q=is%3Apr+head%3Acodex%2Fs6-mc-g01-owner-acceptance)
+- 候选 `9607ce9` 的媒体、CLI、供应商诊断 85 项通过，含真实 MPEG Layer II 的错误后缀与编码转换，收据为同目录 `cg.xml`。以上本机分组对应各次修订，不相加作为最终完整矩阵。
+- 候选 `9607ce9` 离线构建 wheel SHA-256 `1f8080ebb408860a8870ec45c8dd0b7a1c3de5017c9a2e3cdd71f33a0dd3fc04`。在源码外的安装目录运行真正的 `meeting-converter.exe`，MiMo 将改名 MP3 的 M4A 转为可由独立 FFprobe 识别的 3573 字节 MP3，传输替身收到一次请求；Whisper 从改名的 WavPack 读取 16000 个 float32 样本交给离线模型替身。20 字配置产出分别为 19/12 字与 12/19 字。两个原件 SHA 均相同，临时转换件均回收。原始证据为 `C:/Temp/s6a/mrvujqwo7x/wheel2/proof.json`。
+- 冻结前对 100 个源码、测试和构建配置文件按路径和本机原始字节取 SHA-256，得到 `2c70b207540397292a5404e90ef97fa2c43a0ed2e1d9bc794a358981fad98761`。合并裁定以该候选提交在两平台的完整收据和主线关系为准。[本候选的 PR、双平台检查和合并记录](https://github.com/zhengcb81/MeetingConverter/pull/8)
+
+### 双平台 CI 的依赖兼容修正
+
+`9607ce9` 在 Windows 与 Linux 各有 26 项失败。两平台安装 PyAV 19.0.2、旧主机使用 PyAV 17.0.1；新版本已经删除 `av.open` 的可选 `metadata_errors` 参数。修复沿用原始单文件和协议限制，新签名使用其默认元数据处理，旧签名继续容忍非 UTF-8 元数据。其他打开失败保留原始错误。 [两平台原始失败](https://github.com/zhengcb81/MeetingConverter/actions/runs/47183039977)
+
+修正后的本机 44 项覆盖两平台的失败路径，旧版真实库和新签名替身都解码出相同 PCM。最终离线 wheel SHA-256 为 `2875c0e054e79d4f69c98ddf63a33f8d978bd9185e0d5e7f35298c1bbf096aab`。独立安装后复验 MiMo 和 Whisper 两个公开命令，原件 SHA、MP3、16000 个 PCM 样本与 20 字段落实测均保持。收据为 `C:/Temp/s6a/mrvujqwo7x/av.xml` 和 `C:/Temp/s6a/mrvujqwo7x/release/proof.json`。更新提交的最终托管矩阵见 [PR #8 的检查](https://github.com/zhengcb81/MeetingConverter/pull/8/checks)。

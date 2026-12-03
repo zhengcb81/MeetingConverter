@@ -26,6 +26,6 @@ Phase 3 架构与打包已在 master 完成。全局安装与正式宿主切换�
 | G04 配置 | 启用的能力各自校验配置。20 字的录音用例已核对两个引擎实际写出的段落。 |
 | 独立复核与发布 | 两个本地安装命令、定向回归和一次 Windows 无监听夹具整组已执行。正式 Windows、Linux 以同一候选提交的公开 CI 记录为准。 |
 
-[本候选的 PR、双平台检查和合并记录](https://github.com/zhengcb81/MeetingConverter/pulls?q=is%3Apr+head%3Acodex%2Fs6-mc-g01-owner-acceptance)
+[本候选的 PR、双平台检查和合并记录](https://github.com/zhengcb81/MeetingConverter/pull/8)
 
 G05 至 G07 待归属模块另行推进。

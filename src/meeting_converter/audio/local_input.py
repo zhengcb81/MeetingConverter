@@ -43,6 +43,18 @@ def _refuse_another_input(_url, _flags, _options):
     raise PermissionError("A recording may only open its selected input")
 
 
+def _open_whisper_media(open_container, stream):
+    options = {"protocol_whitelist": "none", "enable_drefs": "0"}
+    try:
+        return open_container(stream, mode="r", options=options, io_open=_refuse_another_input,
+                              metadata_errors="ignore")
+    except TypeError as error:
+        # PyAV 19 removed the optional metadata decoding keyword.
+        if "unexpected keyword argument 'metadata_errors'" not in str(error):
+            raise
+    return open_container(stream, mode="r", options=options, io_open=_refuse_another_input)
+
+
 def decode_whisper_audio(path):
     """Return PCM samples through the same single-recording decoder policy."""
     import av
@@ -51,11 +63,7 @@ def decode_whisper_audio(path):
     resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
     samples = BytesIO()
     try:
-        with Path(path).open("rb") as stream, av.open(
-            stream, mode="r", options={"protocol_whitelist": "none", "enable_drefs": "0"},
-            io_open=_refuse_another_input,
-            metadata_errors="ignore",
-        ) as source:
+        with Path(path).open("rb") as stream, _open_whisper_media(av.open, stream) as source:
             if not source.streams.audio:
                 raise AudioProcessError("No audio stream in selected media", "prepare_media", process="pyav")
             for packet in source.demux(audio=0):

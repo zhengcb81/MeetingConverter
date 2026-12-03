@@ -87,6 +87,21 @@ class TestWhisperEngineTranscribe:
         assert args[0].dtype.name == "float32" and all(args[0] == 0.125)
         assert media.read_bytes() == before
 
+    def test_pyav_without_legacy_metadata_option_reads_real_pcm(self, media, mock_whisper_model, monkeypatch):
+        import av
+
+        native_open = av.open
+
+        def current_open(file, mode, *, options, io_open):
+            return native_open(file, mode=mode, options=options, io_open=io_open)
+
+        monkeypatch.setattr(av, "open", current_open)
+        engine = WhisperEngine(mock_whisper_model)
+        engine.transcribe(media)
+        audio, = mock_whisper_model.transcribe.call_args.args
+        assert audio.dtype.name == "float32" and audio.size == 3200
+        assert all(audio == 0.125)
+
     def test_bad_input_is_reported_before_model_invocation(self, mock_whisper_model, tmp_path):
         from meeting_converter.core.exceptions import AudioProcessError
 
