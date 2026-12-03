@@ -49,3 +49,12 @@
 `9607ce9` 在 Windows 与 Linux 各有 26 项失败。两平台安装 PyAV 19.0.2、旧主机使用 PyAV 17.0.1；新版本已经删除 `av.open` 的可选 `metadata_errors` 参数。修复沿用原始单文件和协议限制，新签名使用其默认元数据处理，旧签名继续容忍非 UTF-8 元数据。其他打开失败保留原始错误。 [两平台原始失败](https://github.com/zhengcb81/MeetingConverter/actions/runs/47183039977)
 
 修正后的本机 44 项覆盖两平台的失败路径，旧版真实库和新签名替身都解码出相同 PCM。最终离线 wheel SHA-256 为 `2875c0e054e79d4f69c98ddf63a33f8d978bd9185e0d5e7f35298c1bbf096aab`。独立安装后复验 MiMo 和 Whisper 两个公开命令，原件 SHA、MP3、16000 个 PCM 样本与 20 字段落实测均保持。收据为 `C:/Temp/s6a/mrvujqwo7x/av.xml` 和 `C:/Temp/s6a/mrvujqwo7x/release/proof.json`。更新提交的最终托管矩阵见 [PR #8 的检查](https://github.com/zhengcb81/MeetingConverter/pull/8/checks)。
+
+## 2026-12-03 正式合并与最终验收
+
+ROOT 在独立复核与 CI 通过后接收 PR #8。候选 `5a80fc1e22b311ddeced7a8a8804015a221dddd2` 和远端 master 合并提交 `05ab0d6aed9523b6a1033d94511597db4917ce1b` 的 Git 树均为 `49a57667b52a60c226f534e6cdc120c5863c0d38`。原主线父提交为 `869667004e364759a21a8ea15c5acb83b36603e3`。 [正式合并](https://github.com/zhengcb81/MeetingConverter/pull/8)
+
+- 完整托管矩阵使用 PyAV 19.0.2。Windows 455 个测试全部通过，Ubuntu 451 个通过，按既有策略排除 4 个 Windows 专属测试。两平台还各通过 26 个覆盖工具自检，已上传与候选 SHA 绑定的采集、实际执行节点收据。 [Windows](https://github.com/zhengcb81/MeetingConverter/actions/runs/47184355030/job/144532063160) · [Ubuntu](https://github.com/zhengcb81/MeetingConverter/actions/runs/47184355030/job/144532062352)
+- IQS 独立复核员另制 307451 字节、2 秒、44.1 kHz 双声道 ALAC MOV，mdat 和 moov 的零基字节偏移分别为 32 和 306629。带中文、空格、未知后缀的同一文件经实际公开入口送达两个引擎。MiMo 传输替身收到 32853 字节的真实 MP3，Whisper 模型替身收到 32000 个 float32 样本。将段长设为 6 后，实际原文段长分别为 6/6/4 和 6/6。两条真实可寻址缓存回退均清理完成。
+- 独审用 FFmpeg 验证了相邻录音的播放清单有效，两个引擎均在供应商或模型边界前拒绝引用其他文件。四份输入的 SHA-256 和修改时间均保留，真实网络连接、模型和付费调用均为 0。本机 PyAV 17.0.1 和新签名替身沿用同一文件打开规则，非参数兼容问题引起的 TypeError 仍原样上报。完整收据 `C:/Temp/s6a/iqs-review-mc-native-5a80fc1.json`。
+- MC-G02、G03、G04 均按原卡完整关闭。最终 wheel 收据在 `C:/Temp/s6a/mrvujqwo7x/release/proof.json`。G05、G06、G07 仍按各自的验收条件推进。
