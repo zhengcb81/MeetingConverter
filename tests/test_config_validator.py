@@ -33,10 +33,14 @@ class TestValidateConfig:
         with pytest.raises(ConfigError, match="非负数"):
             validate_config(sample_config)
 
-    def test_small_max_chars_raises(self, sample_config):
-        sample_config["paragraph_max_chars"] = 50
-        with pytest.raises(ConfigError, match=">= 100"):
+    def test_nonpositive_max_chars_raises(self, sample_config):
+        sample_config["paragraph_max_chars"] = 0
+        with pytest.raises(ConfigError, match=">= 1"):
             validate_config(sample_config)
+
+    def test_one_character_limit_is_valid(self, sample_config):
+        sample_config["paragraph_max_chars"] = 1
+        validate_config(sample_config)
 
     def test_zero_batch_size_raises(self, sample_config):
         sample_config["translate_batch_size"] = 0

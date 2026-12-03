@@ -48,7 +48,8 @@ def _create_mimo(config: Config):
         raise ValueError("MiMo API key 未配置（config.mimo_api_key）")
     config.validate_mimo()
     return MiMoEngine(
-        api_key=api_key, base_url=config.mimo_base_url, ffprobe_timeout=config.ffprobe_timeout
+        api_key=api_key, base_url=config.mimo_base_url, ffprobe_timeout=config.ffprobe_timeout,
+        max_chars=config.paragraph_max_chars,
     )
 
 

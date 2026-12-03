@@ -85,7 +85,7 @@ cp config.example.json config.json
 - `deepseek_api_key` 不能为 `YOUR_API_KEY_HERE`
 - URL 必须以 `http://` 或 `https://` 开头
 - `paragraph_merge_gap_sec` 必须 >= 0
-- `paragraph_max_chars` 必须 >= 100
+- `paragraph_max_chars` 接受大于等于 1 的整数。MiMo 按此长度拆分文本。Whisper 在带时间戳的识别段之间分段，单个识别段会保留其完整时间范围和文本。
 - `translate_batch_size` 必须 >= 1
 - 数值字段拒绝布尔值，翻译超时为正整数，段落间延迟为有限非负数
 

@@ -56,8 +56,8 @@ python transcribe.py meeting.mp3 --force
 
 | 引擎 | 说明 | 支持格式 | 适用场景 |
 |------|------|----------|----------|
-| **MiMo-V2.5-ASR** | 小米 MiMo ASR API | WAV, MP3 | 默认引擎，高质量转写 |
-| **faster-whisper** | 本地 Whisper 模型 | 所有格式 | 离线使用，隐私保护 |
+| **MiMo-V2.5-ASR** | 小米 MiMo ASR API | WAV、MP3 可直接发送，其他可解码的单文件录音自动转码 | 默认引擎，高质量转写 |
+| **faster-whisper** | 本地 Whisper 模型 | PyAV 可解码的单文件录音或含音轨的视频 | 离线使用，隐私保护 |
 
 引擎选择逻辑（`--engine auto`）：
 1. 配置了 `mimo_api_key` → 使用 MiMo

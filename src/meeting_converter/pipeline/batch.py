@@ -14,33 +14,35 @@ from ..pipeline.pipeline import transcribe_one
 logger = logging.getLogger(__name__)
 
 AUDIO_EXTENSIONS = {
-    ".mp3",
-    ".wav",
-    ".m4a",
-    ".flac",
-    ".ogg",
-    ".wma",
+    ".3gp",
     ".aac",
+    ".aiff",
+    ".amr",
+    ".avi",
+    ".flac",
+    ".m4a",
+    ".m4v",
+    ".mkv",
+    ".mov",
+    ".mp3",
+    ".mp4",
+    ".mpeg",
+    ".mpg",
+    ".ogg",
     ".opus",
+    ".wav",
     ".webm",
+    ".wma",
 }
 
 
 def get_audio_files(path: str) -> List[Path]:
-    """获取音频文件列表（单个文件或目录）。"""
+    """Discover batch media; send explicit files to the selected decoder."""
     p = Path(path)
     if p.is_file():
-        return [p] if p.suffix.lower() in AUDIO_EXTENSIONS else []
+        return [p]
     if p.is_dir():
-        seen = set()
-        files = []
-        for ext in AUDIO_EXTENSIONS:
-            for f in p.glob(f"*{ext}"):
-                if f not in seen:
-                    seen.add(f)
-                    files.append(f)
-        files.sort()
-        return files
+        return sorted(f for f in p.iterdir() if f.suffix.lower() in AUDIO_EXTENSIONS and f.is_file())
     return []
 
 

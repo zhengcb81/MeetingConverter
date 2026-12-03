@@ -64,7 +64,7 @@ class Config:
     def validate_transcription(self) -> None:
         """Check settings consumed regardless of the selected engine."""
         _validate_nonnegative_number("paragraph_merge_gap_sec", self.paragraph_merge_gap_sec)
-        _validate_integer("paragraph_max_chars", self.paragraph_max_chars, minimum=100)
+        _validate_integer("paragraph_max_chars", self.paragraph_max_chars, minimum=1)
 
     def validate_translation(self) -> None:
         """Check translation settings only when translation is configured for use."""

@@ -695,17 +695,27 @@ class TestSidecarIsOptional:
         self, engine, translator, audio_file, tmp_output_dir, monkeypatch
     ):
         """旁路自己的写入耗时不进被发布的耗时，因此不改产物字节。"""
-        import time as _time
+        from types import SimpleNamespace
 
-        # 这条是修复后的回归护栏，不是基线缺陷的复现：基线还没有本仓反馈
-        # 适配器，因此跳过而不是因 import 失败。
+        from meeting_converter.core import metrics
         from meeting_converter.feedback import operation
         from meeting_converter.feedback.session import recorder_from_env
 
-        delay = 0.2
+        now = 0.0
+        sink_writes = 0
+        monkeypatch.setattr(metrics, "time", SimpleNamespace(time=lambda: now))
 
-        def slow_sink(line):
-            _time.sleep(delay)
+        def slow_sink(_line):
+            nonlocal now, sink_writes
+            now += 20.0
+            sink_writes += 1
+
+        def transcribe(*_args, **_kwargs):
+            nonlocal now
+            now += 1.25
+            return engine.transcribe.return_value
+
+        engine.transcribe.side_effect = transcribe
 
         def patched(environ=None):
             out = recorder_from_env(environ)
@@ -721,10 +731,9 @@ class TestSidecarIsOptional:
         result = transcribe_one(
             engine, audio_file, tmp_output_dir, translator_obj=translator
         )
-        # 旁路写了 8 行，每行阻塞 0.2 秒；若写发生在计时区间内，
-        # 总耗时会是秒级。
         assert result is not None
-        assert result["elapsed"] < delay, result["elapsed"]
+        assert sink_writes > 0
+        assert result["elapsed"] == 1.25
 
     def test_run_id_is_stable_without_the_host_supplied_identity(
         self, engine, tmp_path, monkeypatch

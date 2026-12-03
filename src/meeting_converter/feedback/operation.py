@@ -8,7 +8,6 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional
 
-from ..core.error_attribution import cause_types
 from . import schema
 from .feedback_runtime import ADAPTER_VERSION, describe_error
 from .file_evidence import file_fingerprint, has_regular_file
@@ -201,24 +200,16 @@ class OperationFeedback:
     ) -> None:
         if self._recorder is None:
             return
-        error_type = type(error).__name__
-        cause_chain = cause_types(error)
+        facts = describe_error(error, location or schema.PIPELINE_ERROR_LOCATION)
+        identity = {name: value for name, value in facts.items() if name != "location"}
         if any(
-            item["stage"] == self._stage and item["error_type"] == error_type
-            and (role is None or item["role"] == role)
-            and item.get("cause_types") == cause_chain
+            item["stage"] == self._stage and (role is None or item["role"] == role)
+            and all(item.get(name) == value for name, value in identity.items())
             for item in self._errors
         ):
             return
-        self._errors.append(
-            {
-                "stage": self._stage,
-                "role": role,
-                "error_type": error_type,
-                "cause_types": cause_chain,
-                "location": location or schema.PIPELINE_ERROR_LOCATION,
-            }
-        )
+        self._errors.append({"stage": self._stage, "role": role, **facts})
+
 
     # ── 观察 ──────────────────────────────────────────────────────
 

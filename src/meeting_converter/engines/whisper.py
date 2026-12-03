@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from ..audio.local_input import decode_whisper_audio
 from ..engines.base import Segment, TranscriptionResult
 
 
@@ -29,7 +30,7 @@ class WhisperEngine:
         if initial_prompt:
             kwargs["initial_prompt"] = initial_prompt
 
-        segments_iter, info = self._model.transcribe(str(audio_path), **kwargs)
+        segments_iter, info = self._model.transcribe(decode_whisper_audio(audio_path), **kwargs)
         segments = [
             Segment(start=s.start, end=s.end, text=s.text.strip())
             for s in segments_iter

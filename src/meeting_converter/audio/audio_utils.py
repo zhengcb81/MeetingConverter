@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
 import subprocess
 import tempfile
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Iterator, List, Optional, Tuple
 
 from ..core.config import DEFAULT_FFPROBE_TIMEOUT
 from ..core.exceptions import AudioProcessError, EngineError
+from .local_input import run_local_media
 
 MIMO_SUPPORTED = {"wav", "mp3"}
 MAX_BASE64_MB = 4.0
-_MEDIA_PROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def detect_format(path) -> Optional[str]:
@@ -24,58 +27,95 @@ def detect_format(path) -> Optional[str]:
     return ext if ext in MIMO_SUPPORTED else None
 
 
+@dataclass(frozen=True)
+class AudioProbe:
+    format: str
+    duration: Optional[float]
+    codec: Optional[str] = None
+
+
+@contextmanager
+def prepare_mimo_audio(
+    path: str, *, timeout: float
+) -> Iterator[Tuple[str, str, float]]:
+    """Yield a provider-compatible recording and duration, preserving the original."""
+    stage = "duration_probe" if detect_format(path) else "prepare_media"
+    source = _probe_audio(path, timeout=timeout, stage=stage)
+    # FFmpeg's mp3 demuxer also recognizes MPEG Layer I and II streams.
+    native = source.format == "wav" or (source.format == "mp3" and source.codec == "mp3")
+    if native and source.duration is not None:
+        yield path, source.format, source.duration
+        return
+
+    with tempfile.TemporaryDirectory(prefix="meeting_audio_") as directory:
+        prepared = Path(directory) / "audio.mp3"
+        try:
+            conversion = run_local_media(
+                ["ffmpeg", "-v", "error", "-nostdin"], path,
+                ["-map", "0:a:0", "-map_metadata", "-1", "-c:a", "libmp3lame", str(prepared)],
+                format_name=source.format,
+            )
+        except OSError as exc:
+            raise AudioProcessError("Cannot start ffmpeg", "prepare_media") from exc
+        if conversion.returncode or not prepared.is_file() or not prepared.stat().st_size:
+            raise AudioProcessError(
+                f"ffmpeg cannot extract audio (exit={conversion.returncode})",
+                "prepare_media",
+                conversion.returncode,
+            )
+        duration = source.duration
+        if duration is None:
+            duration = get_audio_duration(prepared, timeout=timeout)
+        yield str(prepared), "mp3", duration
+
+
 def estimate_base64_size_mb(path) -> float:
-    """估算文件 base64 编码后大小（MB），base64 膨胀系数约 4/3。"""
+    """Estimate bytes after Base64 encoding, in MiB."""
     size = os.path.getsize(path)
     return size * 4 / 3 / (1024 * 1024)
 
 
-def get_audio_duration(path, *, timeout: float = DEFAULT_FFPROBE_TIMEOUT) -> float:
-    """用有界的 ffprobe 子进程读取音频时长（秒）。"""
+def _probe_audio(path, *, timeout: float, stage: str) -> AudioProbe:
     try:
-        result = subprocess.run(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                "-show_entries",
-                "format=duration",
-                "-of",
-                "default=noprint_wrappers=1:nokey=1",
-                str(path),
-            ],
-            capture_output=True,
-            stdin=subprocess.DEVNULL,
-            timeout=timeout,
-            creationflags=_MEDIA_PROCESS_FLAGS,
+        result = run_local_media(
+            ["ffprobe", "-v", "error"], path,
+            ["-select_streams", "a:0", "-show_entries", "format=format_name,duration:stream=index,codec_name",
+             "-of", "json"], timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
-        raise AudioProcessError(
-            "ffprobe 获取时长超时", "duration_probe", process="ffprobe"
-        ) from exc
+        raise AudioProcessError("ffprobe timed out", stage, process="ffprobe") from exc
     except OSError as exc:
-        raise AudioProcessError(
-            "ffprobe 启动失败", "duration_probe", process="ffprobe"
-        ) from exc
-
+        raise AudioProcessError("Cannot start ffprobe", stage, process="ffprobe") from exc
     if result.returncode != 0:
         raise AudioProcessError(
-            f"ffprobe 获取时长失败 (exit={result.returncode})",
-            "duration_probe",
-            result.returncode,
-            process="ffprobe",
+            f"ffprobe cannot inspect audio (exit={result.returncode})",
+            stage, result.returncode, process="ffprobe",
         )
     try:
-        duration = float(result.stdout.decode("utf-8", errors="replace").strip())
-    except ValueError as exc:
+        info = json.loads(result.stdout)
+        format_name = info["format"]["format_name"]
+        streams = info.get("streams")
+        if not isinstance(streams, list) or not streams or not isinstance(streams[0], dict):
+            raise ValueError("An identified audio stream is required")
+        if not isinstance(format_name, str) or not format_name:
+            raise ValueError("An identified container is required")
+        duration_value = info["format"].get("duration")
+        duration = None if duration_value in (None, "N/A") else float(duration_value)
+        if duration is not None and (not math.isfinite(duration) or duration < 0):
+            raise ValueError("Invalid audio duration")
+    except (KeyError, TypeError, ValueError) as exc:
         raise AudioProcessError(
-            "ffprobe 返回无效时长", "duration_probe", result.returncode, process="ffprobe"
+            "ffprobe did not identify usable audio", stage, result.returncode, process="ffprobe",
         ) from exc
-    if not math.isfinite(duration) or duration < 0:
-        raise AudioProcessError(
-            "ffprobe 返回无效时长", "duration_probe", result.returncode, process="ffprobe"
-        )
-    return duration
+    return AudioProbe(format_name, duration, streams[0].get("codec_name"))
+
+
+def get_audio_duration(path, *, timeout: float = DEFAULT_FFPROBE_TIMEOUT) -> float:
+    """Read the duration of a single local recording using a bounded process."""
+    result = _probe_audio(path, timeout=timeout, stage="duration_probe")
+    if result.duration is None:
+        raise AudioProcessError("ffprobe did not report a duration", "duration_probe", process="ffprobe")
+    return result.duration
 
 
 def _parse_silence_starts(stderr_output: str) -> List[float]:
@@ -133,6 +173,7 @@ def split_by_silence(
     max_size_mb: float = MAX_BASE64_MB,
     *,
     total_duration: Optional[float] = None,
+    output_format: Optional[str] = None,
 ) -> List[Tuple[Path, float, float]]:
     """按静音点切分音频，返回 [(临时文件路径, start, end), ...]。"""
     if total_duration is None:
@@ -142,20 +183,9 @@ def split_by_silence(
     if total_duration <= max_chunk_duration:
         return [(Path(path), 0.0, total_duration)]
 
-    detect = subprocess.run(
-        [
-            "ffmpeg",
-            "-i",
-            str(path),
-            "-af",
-            "silencedetect=noise=-30dB:d=0.5",
-            "-f",
-            "null",
-            "-",
-        ],
-        capture_output=True,
-        stdin=subprocess.DEVNULL,
-        creationflags=_MEDIA_PROCESS_FLAGS,
+    detect = run_local_media(
+        ["ffmpeg", "-nostdin"], path, ["-af", "silencedetect=noise=-30dB:d=0.5", "-f", "null", "-"],
+        format_name=output_format,
     )
     if detect.returncode:
         raise AudioProcessError(f"ffmpeg 静音检测失败 (exit={detect.returncode})", "silence_detect", detect.returncode)
@@ -170,7 +200,7 @@ def split_by_silence(
 
     chunks = _choose_split_points(silence_starts, total_duration, max_chunk_duration)
     result: List[Tuple[Path, float, float]] = []
-    src_ext = Path(path).suffix
+    src_ext = f".{output_format}" if output_format else Path(path).suffix
     complete = False
     try:
         for i, (start, end) in enumerate(chunks):
@@ -178,23 +208,9 @@ def split_by_silence(
             tmp = Path(tmp_path)
             result.append((tmp, start, end))
             os.close(tmp_fd)
-            cut = subprocess.run(
-                [
-                    "ffmpeg",
-                    "-y",
-                    "-ss",
-                    str(start),
-                    "-to",
-                    str(end),
-                    "-i",
-                    str(path),
-                    "-c",
-                    "copy",
-                    str(tmp),
-                ],
-                capture_output=True,
-                stdin=subprocess.DEVNULL,
-                creationflags=_MEDIA_PROCESS_FLAGS,
+            cut = run_local_media(
+                ["ffmpeg", "-nostdin", "-y", "-ss", str(start), "-to", str(end)], path,
+                ["-c", "copy", str(tmp)], format_name=output_format,
             )
             if cut.returncode:
                 raise AudioProcessError(f"ffmpeg 切片失败 (exit={cut.returncode})", "segment", cut.returncode)

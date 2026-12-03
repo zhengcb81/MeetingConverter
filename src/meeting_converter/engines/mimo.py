@@ -17,16 +17,15 @@ from typing import List, Optional
 from ..audio.audio_utils import (
     MAX_BASE64_MB,
     cleanup_chunks,
-    detect_format,
     estimate_base64_size_mb,
-    get_audio_duration,
+    prepare_mimo_audio,
     split_by_silence,
 )
 from ..core.config import DEFAULT_FFPROBE_TIMEOUT
 from ..core.config import DEFAULT_MIMO_URL as MIMO_API_URL
 from ..core.error_attribution import raw_cause_types
 from ..core.exceptions import MAX_CAUSE_TYPES, EngineError
-from ..engines.base import TranscriptionResult, UnsupportedFormatError
+from ..engines.base import TranscriptionResult
 from ..engines.provider_exchange import ProviderExchange
 from ..translation.text_merger import merge_text_into_paragraphs
 
@@ -108,19 +107,13 @@ class MiMoEngine:
         language: Optional[str] = None,
         initial_prompt: Optional[str] = None,
     ) -> TranscriptionResult:
-        fmt = detect_format(audio_path)
-        if fmt is None:
-            raise UnsupportedFormatError(
-                f"MiMo 不支持该格式: {audio_path}（仅 wav/mp3）"
-            )
-
-        duration = get_audio_duration(audio_path, timeout=self._ffprobe_timeout)
-        size_mb = estimate_base64_size_mb(audio_path)
-        if size_mb > MAX_BASE64_MB:
-            text = self._transcribe_chunked(audio_path, language, duration)
-        else:
-            audio_data = self._encode_audio(audio_path, fmt)
-            text = self._call_api(audio_data, language)
+        with prepare_mimo_audio(audio_path, timeout=self._ffprobe_timeout) as (prepared_path, fmt, duration):
+            size_mb = estimate_base64_size_mb(prepared_path)
+            if size_mb > MAX_BASE64_MB:
+                text = self._transcribe_chunked(prepared_path, fmt, language, duration)
+            else:
+                audio_data = self._encode_audio(prepared_path, fmt)
+                text = self._call_api(audio_data, language)
 
         segments = merge_text_into_paragraphs(text, self._max_chars)
         detected_lang = language if language and language != "auto" else "auto"
@@ -133,13 +126,12 @@ class MiMoEngine:
         )
 
     def _transcribe_chunked(
-        self, audio_path: str, language: Optional[str], duration: float
+        self, audio_path: str, fmt: str, language: Optional[str], duration: float
     ) -> str:
-        chunks = split_by_silence(audio_path, total_duration=duration)
+        chunks = split_by_silence(audio_path, total_duration=duration, output_format=fmt)
         try:
             parts = []
             for chunk_path, _start, _end in chunks:
-                fmt = detect_format(chunk_path) or "mp3"
                 audio_data = self._encode_audio(chunk_path, fmt)
                 parts.append(self._call_api(audio_data, language))
             return "".join(parts)
