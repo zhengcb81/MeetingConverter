@@ -5,5 +5,8 @@
   "marks": {
     "linux": "not live and not windows_only",
     "windows": "not live"
-  }
+  },
+  "roots": [
+    "tests"
+  ]
 }
