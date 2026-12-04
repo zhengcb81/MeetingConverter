@@ -18,11 +18,11 @@ def _workflow():
     return data
 
 
-def test_mainline_and_pr_workflows_share_the_same_job():
+def test_module_pr_and_explicit_release_triggers():
     definition = _workflow()
     triggers = definition.get("on", definition.get(True))
     assert isinstance(triggers, dict)
-    assert set(triggers["push"]["branches"]) == {"master", "main"}
+    assert "push" not in triggers
     assert set(triggers["pull_request"]["branches"]) == {"master", "main"}
     assert "workflow_dispatch" in triggers
 

@@ -1,9 +1,8 @@
 name: CI
 
 on:
-  push:
-    branches: [master, main]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     branches: [master, main]
   workflow_dispatch:
 
@@ -11,11 +10,114 @@ permissions:
   contents: read
 
 concurrency:
-  group: meetingconverter-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      needed: ${{ steps.plan.outputs.needed }}
+      tests: ${{ steps.plan.outputs.tests }}
+      platforms: ${{ steps.plan.outputs.platforms }}
+      browser: ${{ steps.plan.outputs.browser }}
+      key: ${{ steps.plan.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python .github/scripts/ci_scope.py plan --base "$BASE"
+
+  module:
+    needs: scope
+    if: needs.scope.outputs.needed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.scope.outputs.platforms) }}
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - id: prior
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/s6-module-green
+          key: s6-module-${{ runner.os }}-${{ needs.scope.outputs.key }}
+          lookup-only: true
+      - uses: actions/checkout@v4
+        if: steps.prior.outputs.cache-hit != 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: steps.prior.outputs.cache-hit != 'true'
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install test dependencies
+        if: steps.prior.outputs.cache-hit != 'true'
+        run: python -m pip install -e ".[dev]"
+      - name: Provision native audio probe on Linux
+        if: steps.prior.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        run: |
+          if ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          ffprobe -version
+      - name: Provision native audio probe on Windows
+        if: steps.prior.outputs.cache-hit != 'true' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress --limit-output
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          ffprobe -version
+      - name: Run selected owner cases
+        id: selected
+        if: steps.prior.outputs.cache-hit != 'true'
+        env:
+          S6_TARGETS: ${{ needs.scope.outputs.tests }}
+        run: python .github/scripts/ci_scope.py run-plan
+      - name: Record module success
+        if: steps.selected.outputs.executed == 'true'
+        shell: bash
+        run: printf '%s\n' "$GITHUB_RUN_ID" > "$RUNNER_TEMP/s6-module-green"
+      - uses: actions/cache/save@v4
+        if: steps.selected.outputs.executed == 'true'
+        with:
+          path: ${{ runner.temp }}/s6-module-green
+          key: s6-module-${{ runner.os }}-${{ needs.scope.outputs.key }}
+
+  release_check:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.prior.outputs.run }}
+      key: ${{ steps.prior.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: prior
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python .github/scripts/receipt.py
+
   test:
+    needs: release_check
+    if: needs.release_check.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -88,3 +190,10 @@ jobs:
         with:
           name: meetingconverter-owner-${{ matrix.platform }}-${{ env.S6_REVISION }}
           path: s6-*.json
+
+  release_verified:
+    name: Release verified ${{ needs.release_check.outputs.key }}
+    needs: [release_check, test]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'All required release jobs succeeded.'
