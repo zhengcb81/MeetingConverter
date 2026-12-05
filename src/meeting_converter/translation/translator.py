@@ -16,8 +16,12 @@ from ..core.config import Config, normalize_config
 from ..core.config import load_config as load_config
 from ..core.exceptions import TranslationError
 from ..engines.provider_exchange import ProviderExchange
+from ..feedback.local_diagnostics import record_failure
 
 logger = logging.getLogger(__name__)
+
+#: 单段翻译失败时写入的占位。段数必须与原文一致，失败段不留空。
+TRANSLATION_FAILED_PLACEHOLDER = "[翻译失败 — 保留原文]"
 
 
 SYSTEM_PROMPT_TRANSLATE = """你是专业的财务翻译专家，精通中英文。
@@ -71,6 +75,7 @@ class Translator:
         self.max_retries = settings.translate_max_retries
         self.api_timeout = settings.translate_api_timeout
         self.paragraph_delay = settings.translate_paragraph_delay
+        self.max_tokens = settings.translate_max_tokens
 
     def translate_paragraph(
         self, text: str, company_context: str = "", corrections: dict = None
@@ -104,12 +109,25 @@ class Translator:
     def translate_paragraphs(
         self, paragraphs, company_context="", corrections=None, progress_callback=None
     ):
+        """逐段翻译。单段失败不再丢弃此前已付费的译文。
+
+        失败段写入占位，译文段数因此始终与原文段数一致（下游 writer 的
+        段数校验因此仍然成立）。
+        """
         results = []
         total = len(paragraphs)
         for i, para in enumerate(paragraphs):
             if progress_callback:
                 progress_callback(i + 1, total)
-            results.append(self.translate_paragraph(para, company_context, corrections))
+            try:
+                results.append(self.translate_paragraph(para, company_context, corrections))
+            except Exception as exc:
+                results.append(TRANSLATION_FAILED_PLACEHOLDER)
+                record_failure(
+                    "translate_paragraph",
+                    exc,
+                    notice=(logger, f"第 {i + 1}/{total} 段翻译失败: {type(exc).__name__}"),
+                )
             if i < total - 1:
                 time.sleep(self.paragraph_delay)
         return results
@@ -128,7 +146,7 @@ class Translator:
                 {"role": "user", "content": user_content},
             ],
             "temperature": 0.3,
-            "max_tokens": 4096,
+            "max_tokens": self.max_tokens,
         }
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(

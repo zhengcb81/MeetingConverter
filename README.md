@@ -137,6 +137,7 @@ python company_manager.py import-corr 小米集团 --file corrections.txt
 | `translate_max_retries` | 翻译重试次数 | `3` |
 | `translate_api_timeout` | API 超时(秒) | `120` |
 | `translate_paragraph_delay` | 段落间延迟(秒) | `0.3` |
+| `translate_max_tokens` | 单次翻译请求 token 上限 | `8192` |
 | `corrections` | 全局纠正规则 | `{}` |
 
 ## 模型选择（Whisper）

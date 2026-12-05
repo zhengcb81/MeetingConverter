@@ -65,6 +65,28 @@ class TestConfigDefaults:
         assert ({}).get("transcription_engine", "auto") == "auto"
 
 
+class TestTranslateMaxTokens:
+    """MC-G07: 单次请求的 token 上限是配置项，默认 8192。"""
+
+    def test_default_is_8192(self):
+        from meeting_converter.core.config import Config
+
+        assert Config().translate_max_tokens == 8192
+
+    def test_configured_value_is_kept(self):
+        from meeting_converter.core.config import normalize_config
+
+        settings = normalize_config({"translate_max_tokens": 16384})
+        assert settings.translate_max_tokens == 16384
+
+    def test_non_positive_value_is_rejected(self, sample_config):
+        from meeting_converter.core.config import ConfigError, normalize_config
+
+        settings = normalize_config({**sample_config, "translate_max_tokens": 0})
+        with pytest.raises(ConfigError, match="translate_max_tokens"):
+            settings.validate_translation()
+
+
 class TestPlaceholderKeyHandling:
     def test_translator_rejects_placeholder(self):
         from meeting_converter.translation.translator import Translator

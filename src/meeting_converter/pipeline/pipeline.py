@@ -6,9 +6,11 @@ import logging
 from pathlib import Path
 from typing import Optional
 
+from ..core.atomic_io import WrittenOutput
 from ..core.exceptions import TranslationError
 from ..core.metrics import Timer, TranscribeMetrics
 from ..engines.base import EngineEventSource, Segment
+from ..feedback.file_evidence import file_fingerprint
 from ..feedback.local_diagnostics import operation_scope, record_event, record_failure
 from ..feedback.operation import begin_operation
 from ..feedback.schema import (
@@ -21,7 +23,13 @@ from ..feedback.schema import (
 )
 from ..feedback.session import FeedbackSession
 from ..pipeline.formatter import fmt_ts
-from ..pipeline.output import write_bilingual, write_original, write_translated
+from ..pipeline.output import (
+    OriginalFormatError,
+    load_original,
+    write_bilingual,
+    write_original,
+    write_translated,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +118,9 @@ def transcribe_one(
 ) -> Optional[dict]:
     """转写单个音频文件，返回结果摘要或 None（跳过时）。
 
+    已有原文但缺译文/对照时，只补翻译：直接复用盘上的原文，不重跑 STT，
+    因此不重复支付转写费用（原文的字节也不会被改写）。
+
     Args:
         engine: 转写引擎实例
         audio_path: 音频文件路径
@@ -155,7 +166,16 @@ def transcribe_one(
     identity = {"step_id": feedback.step_id, "input_id": feedback.input_id}
     record_event("file", "started", **identity)
 
-    if not force and original_file.exists():
+    existing_original = (not force) and original_file.exists()
+    # 已有原文但缺译文或对照：只补翻译，跳过 STT，不重付转写费用。
+    resume_translation = (
+        existing_original
+        and translate_requested
+        and translator_obj is not None
+        and not (translated_file.exists() and bilingual_file.exists())
+    )
+
+    if existing_original and not resume_translation:
         logger.info(f"跳过 (已完成): {audio_path.name}")
         feedback.note_engine_not_started()
         feedback.note_reuse(translated_file, bilingual_file)
@@ -164,8 +184,27 @@ def transcribe_one(
         record_event("file", "reused", **identity)
         return None
 
+    resumed = None
+    if resume_translation:
+        try:
+            resumed = load_original(original_file)
+        except (OSError, UnicodeError, OriginalFormatError) as exc:
+            # 读不回原文就老实重跑整轮：不能拿半对的原文去翻译。
+            record_failure(
+                "original_reuse",
+                exc,
+                notice=(logger, f"已有原文无法复用，回退完整转写: {type(exc).__name__}"),
+            )
+            resumed = None
+            resume_translation = False
+        else:
+            feedback.note_engine_not_started()
+            logger.info(
+                f"复用已有原文，跳过转写: {audio_path.name} ({len(resumed.paragraphs)} 段)"
+            )
+
     logger.info(f"\n{'=' * 60}")
-    logger.info(f"转写: {audio_path.name}")
+    logger.info(f"{'续译' if resume_translation else '转写'}: {audio_path.name}")
     logger.info(f"{'=' * 60}")
 
     total_timer = Timer()
@@ -176,30 +215,40 @@ def transcribe_one(
             stt_timer = Timer()
             try:
                 with stt_timer:
-                    feedback.set_stage(STAGE_TRANSCRIPTION)
-                    feedback.note_engine_started()
-                    with operation_scope(feedback.step_id, feedback.input_id):
-                        record_event("transcription", "invoking")
-                        result = engine.transcribe(
-                            str(audio_path), language=language, initial_prompt=initial_prompt,
+                    if resume_translation:
+                        # 已有原文：直接用它跑翻译，引擎一次都不调用。
+                        paragraphs = resumed.paragraphs
+                        lang = resumed.language
+                        lang_prob = resumed.language_probability
+                        duration = resumed.duration
+                        logger.info(
+                            f"语言: {lang} ({lang_prob:.1%})  时长: {fmt_ts(duration)}"
                         )
-                        record_event("transcription", "completed")
-                    lang, lang_prob, duration = (
-                        result.language,
-                        result.language_probability,
-                        result.duration,
-                    )
-                    logger.info(f"语言: {lang} ({lang_prob:.1%})  时长: {fmt_ts(duration)}")
-
-                    if result.paragraph_level:
-                        paragraphs = result.segments
                     else:
-                        logger.info("合并段落...")
-                        paragraphs = merge_into_paragraphs(
-                            result.segments,
-                            gap_threshold=merge_gap_sec,
-                            max_chars=paragraph_max_chars,
+                        feedback.set_stage(STAGE_TRANSCRIPTION)
+                        feedback.note_engine_started()
+                        with operation_scope(feedback.step_id, feedback.input_id):
+                            record_event("transcription", "invoking")
+                            result = engine.transcribe(
+                                str(audio_path), language=language, initial_prompt=initial_prompt,
+                            )
+                            record_event("transcription", "completed")
+                        lang, lang_prob, duration = (
+                            result.language,
+                            result.language_probability,
+                            result.duration,
                         )
+                        logger.info(f"语言: {lang} ({lang_prob:.1%})  时长: {fmt_ts(duration)}")
+
+                        if result.paragraph_level:
+                            paragraphs = result.segments
+                        else:
+                            logger.info("合并段落...")
+                            paragraphs = merge_into_paragraphs(
+                                result.segments,
+                                gap_threshold=merge_gap_sec,
+                                max_chars=paragraph_max_chars,
+                            )
                     # 段落数与字数在计时区间内如实记账：失败路径上的步骤日志
                     # 因此仍然是这一轮的真实事实，而不是一片 0。
                     metrics.paragraphs = len(paragraphs)
@@ -264,16 +313,25 @@ def transcribe_one(
                     feedback.set_stage(STAGE_OUTPUT)
                     record_event("output", "writing", **identity)
                     orig = output_dir / f"{stem}_原文.txt"
-                    try:
-                        witness = write_original(orig, paragraphs, meta, timestamps, receipt=feedback.enabled)
-                    except BaseException as exc:
-                        # 连 BaseException 也记这一行：写盘中被打断时消费方
-                        # 仍能看到这个角色的失败事实，异常照常向上抛。
-                        feedback.note_writer_failed(ROLE_ORIGINAL, orig, exc)
-                        raise
-                    feedback.note_writer_committed(ROLE_ORIGINAL, witness)
-                    record_event("output", "committed", role=ROLE_ORIGINAL, **identity)
-                    logger.info(f"  原文: {orig}")
+                    if resume_translation:
+                        # 原文沿用上一轮：这一轮的原文就是盘上这份，
+                        # 译文与它对齐，字节不改写。
+                        feedback.note_writer_committed(
+                            ROLE_ORIGINAL, _existing_witness(original_file)
+                        )
+                        record_event("output", "reused", role=ROLE_ORIGINAL, **identity)
+                        logger.info(f"  原文: {orig}")
+                    else:
+                        try:
+                            witness = write_original(orig, paragraphs, meta, timestamps, receipt=feedback.enabled)
+                        except BaseException as exc:
+                            # 连 BaseException 也记这一行：写盘中被打断时消费方
+                            # 仍能看到这个角色的失败事实，异常照常向上抛。
+                            feedback.note_writer_failed(ROLE_ORIGINAL, orig, exc)
+                            raise
+                        feedback.note_writer_committed(ROLE_ORIGINAL, witness)
+                        record_event("output", "committed", role=ROLE_ORIGINAL, **identity)
+                        logger.info(f"  原文: {orig}")
 
                     if translations is None:
                         if translation_failed:
@@ -355,6 +413,14 @@ def transcribe_one(
 
 
 # ── 反馈辅助 ──────────────────────────────────────────────────────
+
+
+def _existing_witness(path: Path) -> Optional[WrittenOutput]:
+    """盘上已有产物的字节凭据：复用原文时报的就是这份文件的真实指纹。"""
+    digest, size = file_fingerprint(path)
+    if digest is None or size is None:
+        return None
+    return WrittenOutput(digest, size)
 
 
 def _drain_engine_events(engine, feedback) -> None:

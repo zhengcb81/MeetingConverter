@@ -17,11 +17,19 @@
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
 
 from ..core.atomic_io import WrittenOutput, atomic_write_text
 from .formatter import fmt_ts
+
+#: 原文文件的头部分隔线：writer 写出的原文以它开头的那一段为准。
+_HEADER_SEPARATOR = "=" * 60
+_TIMESTAMP_LINE = re.compile(r"^\[(\d+:\d{2}:\d{2}) -> (\d+:\d{2}:\d{2})\]$")
+_LANGUAGE_LINE = re.compile(r"^(.*?)\s*\(([0-9]+(?:\.[0-9]+)?)%\)$")
+_CLOCK_LINE = re.compile(r"^(\d+):([0-5][0-9]):([0-5][0-9])$")
 
 
 class OutputCountMismatchError(ValueError):
@@ -133,3 +141,117 @@ def write_bilingual(
     """写入中英对照文件。段落数与译文数不一致时在任何写盘前抛错。"""
     content = _render_bilingual(paragraphs, translations, meta, timestamps)
     return atomic_write_text(Path(path), content, receipt=receipt)
+
+
+# ── 读回已有原文 ──────────────────────────────────────────────────
+
+
+class OriginalFormatError(ValueError):
+    """已有原文文件不是本仓写出的原文格式。"""
+
+
+@dataclass(frozen=True)
+class LoadedParagraph:
+    """从已有原文文件读回的一段。"""
+
+    start: float
+    end: float
+    text: str
+
+
+@dataclass(frozen=True)
+class LoadedOriginal:
+    """已有原文文件的内容：头部元信息与段落。"""
+
+    filename: str
+    language: str
+    language_probability: float
+    duration: float
+    elapsed: float
+    paragraphs: List[LoadedParagraph]
+
+
+def load_original(path: Path) -> LoadedOriginal:
+    """读回本仓写出的原文文件，供断点续译复用已有段落。
+
+    只认本仓自己的原文格式：头部分隔线在、头部字段可解析、段落数与头部
+    一致时才返回。任何对不上都抛 ``OriginalFormatError``，由调用方回退到
+    完整重跑，而不是拿一份半对的原文去翻译。
+    """
+    content = Path(path).read_text(encoding="utf-8")
+    header, separator, body = content.partition(_HEADER_SEPARATOR + "\n")
+    if not separator:
+        raise OriginalFormatError("原文文件缺少本仓的头部分隔线")
+    fields = {}
+    for line in header.splitlines():
+        key, _, value = line.partition(":")
+        if key.strip():
+            fields[key.strip()] = value.strip()
+    language, probability = _parse_language(fields.get("检测语言", ""))
+    duration = _parse_clock(fields.get("音频时长", ""))
+    elapsed = _parse_elapsed(fields.get("转写时间", ""))
+    expected = _parse_count(fields.get("段落数量", ""))
+    blocks = [block for block in body.strip("\n").split("\n\n") if block.strip()]
+    if len(blocks) != expected:
+        raise OriginalFormatError("原文文件的段落数与头部不一致")
+    return LoadedOriginal(
+        filename=fields.get("音频文件", ""),
+        language=language,
+        language_probability=probability,
+        duration=duration,
+        elapsed=elapsed,
+        paragraphs=[_parse_block(block) for block in blocks],
+    )
+
+
+def _parse_block(block: str) -> LoadedParagraph:
+    """一段原文：带时间戳时首行是时间戳，其余行是正文。"""
+    lines = block.split("\n")
+    if len(lines) > 1:
+        match = _TIMESTAMP_LINE.match(lines[0])
+        if match:
+            return LoadedParagraph(
+                start=_parse_clock(match.group(1)),
+                end=_parse_clock(match.group(2)),
+                text="\n".join(lines[1:]),
+            )
+    return LoadedParagraph(start=0.0, end=0.0, text=block)
+
+
+def _parse_language(value: str) -> tuple:
+    matched = _LANGUAGE_LINE.match(value)
+    if not matched:
+        raise OriginalFormatError("原文文件缺少可解析的检测语言")
+    return matched.group(1), float(matched.group(2)) / 100
+
+
+def _parse_clock(value: str) -> float:
+    matched = _CLOCK_LINE.match(value)
+    if not matched:
+        raise OriginalFormatError("原文文件缺少可解析的时长")
+    hours, minutes, seconds = (int(part) for part in matched.groups())
+    return hours * 3600 + minutes * 60 + seconds
+
+
+def _parse_elapsed(value: str) -> float:
+    if not value.endswith("秒"):
+        raise OriginalFormatError("原文文件缺少可解析的转写时间")
+    seconds = _parse_number(value[:-1])
+    if seconds is None:
+        raise OriginalFormatError("原文文件缺少可解析的转写时间")
+    return seconds
+
+
+def _parse_count(value: str) -> int:
+    text = value.strip()
+    if not text or not text.isdigit():
+        raise OriginalFormatError("原文文件缺少可解析的段落数量")
+    return int(text)
+
+
+def _parse_number(value: str) -> Optional[float]:
+    """只认不带符号的十进制数字：其他写法一律当作缺字段。"""
+    text = value.strip()
+    if not text or not text.replace(".", "", 1).isdigit():
+        return None
+    return float(text)

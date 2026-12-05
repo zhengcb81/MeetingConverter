@@ -17,6 +17,7 @@ from meeting_converter.audio.audio_utils import (
     _parse_silence_starts,
     _choose_split_points,
     get_audio_duration,
+    prepare_mimo_audio,
     split_by_silence,
 )
 from meeting_converter.core.exceptions import AudioProcessError, EngineError
@@ -210,14 +211,95 @@ class TestSplitBySilence:
                 return CompletedProcess(args, int(failed_stage == "detection"), stderr=b"")
             chunk = Path(args[-1])
             cut_calls.append(chunk)
+            if failed_stage == "detection":
+                chunk.write_bytes(b"synthetic chunk")
+                return CompletedProcess(args, 0, stderr=b"")
             if len(cut_calls) == 1:
                 chunk.write_bytes(b"synthetic first chunk")
                 return CompletedProcess(args, 0, stderr=b"")
             return CompletedProcess(args, int(failed_stage == "cut"), stderr=b"")
 
         mocker.patch("meeting_converter.audio.audio_utils.subprocess.run", side_effect=run)
+        if failed_stage == "detection":
+            # 静音检测失败不再是准入条件：回退均匀切分，整轮照常完成。
+            chunks = split_by_silence(source)
+            assert chunks
+            assert source.read_bytes() == b"synthetic original"
+            assert all(chunk.stat().st_size for chunk, _start, _end in chunks)
+            return
         with pytest.raises(EngineError, match="ffmpeg"):
             split_by_silence(source)
         assert source.read_bytes() == b"synthetic original"
         assert list(tmp_path.glob("mimo_chunk_*")) == []
-        assert len(cut_calls) == (0 if failed_stage == "detection" else 2)
+        # 空块会先退回重编码再取一次同一个区间。
+        assert len(cut_calls) == (3 if failed_stage == "empty" else 2)
+
+    def test_empty_chunk_falls_back_to_reencoding(self, mocker, tmp_path):
+        """-c copy 切出空块时退回重编码，同一个区间仍要拿到内容。"""
+        source = tmp_path / "source.mp3"
+        source.write_bytes(b"synthetic original")
+        mocker.patch("meeting_converter.audio.audio_utils.tempfile.tempdir", str(tmp_path))
+        mocker.patch("meeting_converter.audio.audio_utils.get_audio_duration", return_value=10.0)
+        mocker.patch("meeting_converter.audio.audio_utils._estimate_max_chunk_duration", return_value=5.0)
+        commands = []
+
+        def run(args, **kwargs):
+            if "silencedetect=noise=-30dB:d=0.5" in args:
+                return CompletedProcess(args, 0, stderr=b"")
+            commands.append(args)
+            chunk = Path(args[-1])
+            if "-c" in args and args[args.index("-c") + 1] == "copy":
+                chunk.write_bytes(b"")  # 流拷贝切出空块
+                return CompletedProcess(args, 0, stderr=b"")
+            chunk.write_bytes(b"reencoded chunk")
+            return CompletedProcess(args, 0, stderr=b"")
+
+        mocker.patch("meeting_converter.audio.audio_utils.subprocess.run", side_effect=run)
+        chunks = split_by_silence(source)
+        assert chunks
+        assert all(chunk.stat().st_size for chunk, _start, _end in chunks)
+        assert any("-acodec" in args and args[args.index("-acodec") + 1] == "libmp3lame" for args in commands)
+        assert source.read_bytes() == b"synthetic original"
+
+
+class TestPrepareMimoAudio:
+    """ffprobe 是尽力而为的：缺它时限额内的原生音频照常送出。"""
+
+    def test_missing_ffprobe_still_serves_a_small_native_recording(self, mocker, tmp_path):
+        source = tmp_path / "small.mp3"
+        source.write_bytes(b"\x00" * (1024 * 1024))
+
+        def run(args, **kwargs):
+            raise FileNotFoundError("ffprobe")
+
+        mocker.patch("meeting_converter.audio.audio_utils.subprocess.run", side_effect=run)
+        with prepare_mimo_audio(str(source), timeout=5) as (path, fmt, duration):
+            assert path == str(source)
+            assert fmt == "mp3"
+            assert duration == 0.0
+
+    def test_missing_ffprobe_still_blocks_a_large_recording(self, mocker, tmp_path):
+        """超过单次限额时时长是切分的必要输入：缺 ffprobe 必须照旧失败。"""
+        source = tmp_path / "large.mp3"
+        source.write_bytes(b"\x00" * (6 * 1024 * 1024))
+
+        def run(args, **kwargs):
+            raise FileNotFoundError("ffprobe")
+
+        mocker.patch("meeting_converter.audio.audio_utils.subprocess.run", side_effect=run)
+        with pytest.raises(AudioProcessError) as caught:
+            with prepare_mimo_audio(str(source), timeout=5):
+                pass
+        assert caught.value.reason == "unavailable"
+
+    def test_unreadable_audio_is_not_relaxed(self, mocker, tmp_path):
+        """ffprobe 跑过了但没认出这段音频：照旧不放行，不白送付费接口。"""
+        source = tmp_path / "small.mp3"
+        source.write_bytes(b"\x00" * 1024)
+        mocker.patch(
+            "meeting_converter.audio.audio_utils._probe_audio",
+            side_effect=AudioProcessError("ffprobe cannot inspect audio", "duration_probe", 1),
+        )
+        with pytest.raises(AudioProcessError):
+            with prepare_mimo_audio(str(source), timeout=5):
+                pass

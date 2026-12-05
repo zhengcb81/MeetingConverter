@@ -26,12 +26,21 @@ class AudioProcessError(EngineError):
     """An audio tool failure with its operation and original exit code when known."""
 
     def __init__(
-        self, message: str, stage: str, returncode: Optional[int] = None, *, process: str = "ffmpeg"
+        self,
+        message: str,
+        stage: str,
+        returncode: Optional[int] = None,
+        *,
+        process: str = "ffmpeg",
+        reason: Optional[str] = None,
     ) -> None:
         super().__init__(message)
         self.stage = stage
         self.returncode = returncode
         self.process = process
+        # 可判定的失败原因：``unavailable`` 表示本机根本没有这个工具，
+        # 与"工具跑了但没认出这段音频"是两件事。
+        self.reason = reason
 
 
 class ConfigError(MeetingConverterError):
