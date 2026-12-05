@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import re
@@ -16,6 +17,8 @@ from typing import Iterator, List, Optional, Tuple
 from ..core.config import DEFAULT_FFPROBE_TIMEOUT
 from ..core.exceptions import AudioProcessError, EngineError
 from .local_input import run_local_media
+
+logger = logging.getLogger(__name__)
 
 MIMO_SUPPORTED = {"wav", "mp3"}
 MAX_BASE64_MB = 4.0
@@ -39,8 +42,19 @@ def prepare_mimo_audio(
     path: str, *, timeout: float
 ) -> Iterator[Tuple[str, str, float]]:
     """Yield a provider-compatible recording and duration, preserving the original."""
+    # 体积先判：限额内的原生格式本来就不需要切分，ffprobe 只用来补时长，
+    # 因此它对限额内的音频是尽力而为，而不是准入条件。
+    single_request = _fits_single_request(path)
     stage = "duration_probe" if detect_format(path) else "prepare_media"
-    source = _probe_audio(path, timeout=timeout, stage=stage)
+    try:
+        source = _probe_audio(path, timeout=timeout, stage=stage)
+    except AudioProcessError as exc:
+        if exc.reason != "unavailable" or not single_request:
+            raise
+        # 本机没有 ffprobe：限额内的原生音频照常送出，时长按未知记。
+        logger.info("ffprobe 不可用：按未知时长直接送出限额内的原生音频")
+        yield path, detect_format(path), 0.0
+        return
     # FFmpeg's mp3 demuxer also recognizes MPEG Layer I and II streams.
     native = source.format == "wav" or (source.format == "mp3" and source.codec == "mp3")
     if native and source.duration is not None:
@@ -75,6 +89,11 @@ def estimate_base64_size_mb(path) -> float:
     return size * 4 / 3 / (1024 * 1024)
 
 
+def _fits_single_request(path) -> bool:
+    """原生格式且体积在单次请求限额内：不必切分，也不必知道时长。"""
+    return detect_format(path) is not None and estimate_base64_size_mb(path) <= MAX_BASE64_MB
+
+
 def _probe_audio(path, *, timeout: float, stage: str) -> AudioProbe:
     try:
         result = run_local_media(
@@ -85,7 +104,9 @@ def _probe_audio(path, *, timeout: float, stage: str) -> AudioProbe:
     except subprocess.TimeoutExpired as exc:
         raise AudioProcessError("ffprobe timed out", stage, process="ffprobe") from exc
     except OSError as exc:
-        raise AudioProcessError("Cannot start ffprobe", stage, process="ffprobe") from exc
+        raise AudioProcessError(
+            "Cannot start ffprobe", stage, process="ffprobe", reason="unavailable"
+        ) from exc
     if result.returncode != 0:
         raise AudioProcessError(
             f"ffprobe cannot inspect audio (exit={result.returncode})",
@@ -187,9 +208,12 @@ def split_by_silence(
         ["ffmpeg", "-nostdin"], path, ["-af", "silencedetect=noise=-30dB:d=0.5", "-f", "null", "-"],
         format_name=output_format,
     )
+    silence_starts: List[float] = []
     if detect.returncode:
-        raise AudioProcessError(f"ffmpeg 静音检测失败 (exit={detect.returncode})", "silence_detect", detect.returncode)
-    silence_starts = _parse_silence_starts(detect.stderr.decode("utf-8", errors="replace"))
+        # 静音检测失败不是准入条件：退回均匀切分，整轮照常完成。
+        logger.info("静音检测失败 (exit=%s)：回退均匀切分", detect.returncode)
+    else:
+        silence_starts = _parse_silence_starts(detect.stderr.decode("utf-8", errors="replace"))
 
     if not silence_starts:
         silence_starts = [
@@ -215,7 +239,17 @@ def split_by_silence(
             if cut.returncode:
                 raise AudioProcessError(f"ffmpeg 切片失败 (exit={cut.returncode})", "segment", cut.returncode)
             if not tmp.stat().st_size:
-                raise EngineError("ffmpeg 切片为空")
+                # -c copy 切出空块：退回重编码再取一次同一个区间。
+                cut = run_local_media(
+                    ["ffmpeg", "-nostdin", "-y", "-ss", str(start), "-to", str(end)], path,
+                    ["-acodec", "libmp3lame", str(tmp)], format_name=output_format,
+                )
+                if cut.returncode:
+                    raise AudioProcessError(
+                        f"ffmpeg 切片失败 (exit={cut.returncode})", "segment", cut.returncode
+                    )
+                if not tmp.stat().st_size:
+                    raise EngineError("ffmpeg 切片为空")
         complete = True
         return result
     finally:

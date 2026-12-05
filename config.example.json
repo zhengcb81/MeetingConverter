@@ -26,5 +26,6 @@
     "translate_batch_size": 5,
     "translate_max_retries": 3,
     "translate_api_timeout": 120,
-    "translate_paragraph_delay": 0.3
+    "translate_paragraph_delay": 0.3,
+    "translate_max_tokens": 8192
 }

@@ -29,7 +29,8 @@ cp config.example.json config.json
     "translate_batch_size": 5,
     "translate_max_retries": 3,
     "translate_api_timeout": 120,
-    "translate_paragraph_delay": 0.3
+    "translate_paragraph_delay": 0.3,
+    "translate_max_tokens": 8192
 }
 ```
 
@@ -77,6 +78,7 @@ cp config.example.json config.json
 | `translate_max_retries` | int | 否 | `3` | 正整数为总尝试次数，`0` 表示只尝试一次 |
 | `translate_api_timeout` | int | 否 | `120` | API 超时（秒） |
 | `translate_paragraph_delay` | float | 否 | `0.3` | 段落间延迟（秒） |
+| `translate_max_tokens` | int | 否 | `8192` | 单次翻译请求的 token 上限 |
 
 ## 配置验证
 
@@ -87,6 +89,7 @@ cp config.example.json config.json
 - `paragraph_merge_gap_sec` 必须 >= 0
 - `paragraph_max_chars` 接受大于等于 1 的整数。MiMo 按此长度拆分文本。Whisper 在带时间戳的识别段之间分段，单个识别段会保留其完整时间范围和文本。
 - `translate_batch_size` 必须 >= 1
+- `translate_max_tokens` 必须 >= 1
 - 数值字段拒绝布尔值，翻译超时为正整数，段落间延迟为有限非负数
 
 验证失败会抛出 `ConfigError` 异常。

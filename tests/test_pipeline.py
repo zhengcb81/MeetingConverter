@@ -193,6 +193,138 @@ class TestTranscribeOne:
             transcribe_one(engine, audio_file, tmp_output_dir, translator_obj=None)
 
 
+class TestResumeTranslation:
+    """MC-G05: 已有原文缺译文时只补翻译，不重跑转写（不重付 STT）。"""
+
+    @pytest.fixture
+    def two_paragraph_engine(self):
+        """两段之间留 20 秒静默，因此是真正的两段。"""
+        engine = MagicMock()
+        engine.transcribe.return_value = TranscriptionResult(
+            language="en",
+            language_probability=0.95,
+            duration=60.0,
+            segments=[
+                Segment(start=0.0, end=10.0, text="Revenue grew 30%."),
+                Segment(start=30.0, end=60.0, text="Profit margins improved."),
+            ],
+        )
+        return engine
+
+    @staticmethod
+    def _write_original(mock_engine, audio_file, tmp_output_dir, timestamps=False):
+        """先真跑一轮，产出本仓格式的原文文件。"""
+        transcribe_one(
+            mock_engine, audio_file, tmp_output_dir, translator_obj=None, timestamps=timestamps
+        )
+        return tmp_output_dir / "test_原文.txt"
+
+    @staticmethod
+    def _translator(*translations):
+        translator = MagicMock()
+        translator.model = "test"
+        translator.translate_paragraphs.return_value = list(translations)
+        return translator
+
+    def test_missing_translation_skips_the_engine(
+        self, two_paragraph_engine, audio_file, tmp_output_dir
+    ):
+        original = self._write_original(two_paragraph_engine, audio_file, tmp_output_dir)
+        before = original.read_bytes()
+        two_paragraph_engine.transcribe.reset_mock()
+        translator = self._translator("营收增长30%", "利润率提升")
+
+        result = transcribe_one(
+            two_paragraph_engine, audio_file, tmp_output_dir, translator_obj=translator
+        )
+
+        assert result is not None
+        two_paragraph_engine.transcribe.assert_not_called()
+        translator.translate_paragraphs.assert_called_once()
+        assert (tmp_output_dir / "test_翻译.txt").exists()
+        assert (tmp_output_dir / "test_中英对照.txt").exists()
+        # 原文的字节不被改写：这一轮没有重新转写。
+        assert original.read_bytes() == before
+
+    def test_translation_uses_the_existing_paragraphs(
+        self, two_paragraph_engine, audio_file, tmp_output_dir
+    ):
+        self._write_original(two_paragraph_engine, audio_file, tmp_output_dir)
+        translator = self._translator("营收增长30%", "利润率提升")
+
+        transcribe_one(two_paragraph_engine, audio_file, tmp_output_dir, translator_obj=translator)
+
+        paragraphs = translator.translate_paragraphs.call_args.args[0]
+        assert paragraphs == ["Revenue grew 30%.", "Profit margins improved."]
+
+    def test_timestamped_original_keeps_its_timestamps(
+        self, two_paragraph_engine, audio_file, tmp_output_dir
+    ):
+        self._write_original(two_paragraph_engine, audio_file, tmp_output_dir, timestamps=True)
+        translator = self._translator("营收增长30%", "利润率提升")
+
+        transcribe_one(
+            two_paragraph_engine,
+            audio_file,
+            tmp_output_dir,
+            translator_obj=translator,
+            timestamps=True,
+        )
+
+        bilingual = (tmp_output_dir / "test_中英对照.txt").read_text(encoding="utf-8")
+        assert "[00:00:00 -> 00:00:10]" in bilingual
+        assert "[00:00:30 -> 00:01:00]" in bilingual
+
+    def test_complete_outputs_are_still_reused(
+        self, two_paragraph_engine, audio_file, tmp_output_dir
+    ):
+        """原文、译文、对照都在时整轮跳过：一次费用都不再发生。"""
+        translator = self._translator("营收增长30%", "利润率提升")
+        transcribe_one(two_paragraph_engine, audio_file, tmp_output_dir, translator_obj=translator)
+        two_paragraph_engine.transcribe.reset_mock()
+        translator.translate_paragraphs.reset_mock()
+
+        result = transcribe_one(
+            two_paragraph_engine, audio_file, tmp_output_dir, translator_obj=translator
+        )
+
+        assert result is None
+        two_paragraph_engine.transcribe.assert_not_called()
+        translator.translate_paragraphs.assert_not_called()
+
+    def test_unreadable_original_falls_back_to_a_full_run(
+        self, two_paragraph_engine, audio_file, tmp_output_dir
+    ):
+        """读不回原文就老实重跑整轮：不能拿半对的原文去翻译。"""
+        (tmp_output_dir / "test_原文.txt").write_text("不是本仓写出的原文", encoding="utf-8")
+        translator = self._translator("营收增长30%", "利润率提升")
+
+        result = transcribe_one(
+            two_paragraph_engine, audio_file, tmp_output_dir, translator_obj=translator
+        )
+
+        assert result is not None
+        two_paragraph_engine.transcribe.assert_called_once()
+        assert "Revenue grew 30%" in (tmp_output_dir / "test_原文.txt").read_text(encoding="utf-8")
+
+    def test_translation_count_mismatch_is_still_rejected(
+        self, two_paragraph_engine, audio_file, tmp_output_dir
+    ):
+        """KEEP MC-G08: 译文段数与原文段数不一致时仍然拒绝写盘。"""
+        from meeting_converter.pipeline.output import OutputCountMismatchError
+
+        self._write_original(two_paragraph_engine, audio_file, tmp_output_dir)
+        translator = self._translator("只有一段译文")
+
+        with pytest.raises(OutputCountMismatchError):
+            transcribe_one(
+                two_paragraph_engine, audio_file, tmp_output_dir, translator_obj=translator
+            )
+
+        assert not (tmp_output_dir / "test_翻译.txt").exists()
+        assert not (tmp_output_dir / "test_中英对照.txt").exists()
+
+
 class TestBoundaryCases:
     """边界情况测试。"""
 

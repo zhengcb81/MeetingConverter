@@ -17,6 +17,9 @@ from meeting_converter.core.exceptions import AudioProcessError, EngineError
 from meeting_converter.engines.base import TranscriptionResult
 from meeting_converter.engines.mimo import MiMoEngine
 
+#: 只用于离线替身的合成密钥：本仓任何用例都不拿它访问真实服务。
+OFFLINE_KEY = "offline-key"
+
 
 class TestMiMoInit:
     def test_requires_api_key(self):
@@ -233,6 +236,22 @@ class TestTranscribe:
         with pytest.raises(AudioProcessError):
             engine.transcribe(str(audio_file))
         call_api.assert_not_called()
+
+    def test_missing_ffprobe_still_serves_a_small_recording(self, tmp_path, mocker):
+        """缺 ffprobe 时限额内的原生音频照常送出：探测只是尽力而为。"""
+        source = tmp_path / "meeting.mp3"
+        source.write_bytes(b"\x00" * (1024 * 1024))
+        engine = MiMoEngine(api_key=OFFLINE_KEY)
+        provider = mocker.patch.object(engine, "_call_api", return_value="转写结果。")
+
+        def run(args, **kwargs):
+            raise FileNotFoundError("ffprobe")
+
+        mocker.patch("meeting_converter.audio.audio_utils.subprocess.run", side_effect=run)
+        result = engine.transcribe(str(source))
+        provider.assert_called_once()
+        assert result.duration == 0.0
+        assert "转写结果" in result.segments[0].text
 
     def test_auto_language_returns_auto(self, mocker, audio_file):
         eng = MiMoEngine(api_key="key")

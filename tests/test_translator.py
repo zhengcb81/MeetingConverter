@@ -9,13 +9,46 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from meeting_converter.translation.translator import Translator, apply_corrections
-from meeting_converter.core.exceptions import TranslationError
+from meeting_converter.translation.translator import (
+    TRANSLATION_FAILED_PLACEHOLDER,
+    Translator,
+    apply_corrections,
+)
+from meeting_converter.core.exceptions import ConfigError, TranslationError
 
 
 @pytest.fixture
 def translator(sample_config):
     return Translator(sample_config)
+
+
+class _Response:
+    """一次成功响应的最小替身：只提供 reader 协议需要的东西。"""
+
+    def __init__(self, body: bytes):
+        self._body = body
+        self.status = 200
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def _capture_payload(captured: dict):
+    """把真实请求体读进 captured，再回一个可用的响应。"""
+
+    def open_request(request, timeout):
+        captured.update(json.loads(request.data.decode("utf-8")))
+        return _Response(
+            json.dumps({"choices": [{"message": {"content": "译文"}}]}).encode("utf-8")
+        )
+
+    return open_request
 
 
 class TestTranslateParagraphNoShortCircuit:
@@ -130,6 +163,84 @@ class TestTranslateParagraphs:
             ["p1", "p2"], progress_callback=lambda c, n: calls.append((c, n))
         )
         assert calls == [(1, 2), (2, 2)]
+
+
+class TestTranslateParagraphsFailureIsolation:
+    """MC-G07: 单段失败不再丢弃此前已付费的译文，段数仍与原文一致。"""
+
+    def test_failed_paragraph_keeps_the_other_translations(self, translator, mocker):
+        mocker.patch.object(
+            translator,
+            "translate_paragraph",
+            side_effect=["译文1", TranslationError("段二失败"), "译文3", "译文4", "译文5"],
+        )
+        mocker.patch("meeting_converter.translation.translator.time.sleep")
+        result = translator.translate_paragraphs(["p1", "p2", "p3", "p4", "p5"])
+        assert len(result) == 5
+        assert result[0] == "译文1"
+        assert result[1] == TRANSLATION_FAILED_PLACEHOLDER
+        assert result[2:] == ["译文3", "译文4", "译文5"]
+
+    def test_translation_count_stays_aligned_with_the_original(self, translator, mocker):
+        """段数必须与原文段数一致：下游 writer 的段数校验因此仍然成立。"""
+        mocker.patch.object(
+            translator,
+            "translate_paragraph",
+            side_effect=["译文1", RuntimeError("provider down"), "译文3", "译文4", "译文5"],
+        )
+        mocker.patch("meeting_converter.translation.translator.time.sleep")
+        paragraphs = ["p1", "p2", "p3", "p4", "p5"]
+        result = translator.translate_paragraphs(paragraphs)
+        assert len(result) == len(paragraphs)
+        assert result.count(TRANSLATION_FAILED_PLACEHOLDER) == 1
+
+    def test_every_paragraph_failing_still_keeps_the_count(self, translator, mocker):
+        mocker.patch.object(translator, "translate_paragraph", side_effect=TranslationError("boom"))
+        mocker.patch("meeting_converter.translation.translator.time.sleep")
+        result = translator.translate_paragraphs(["p1", "p2"])
+        assert result == [TRANSLATION_FAILED_PLACEHOLDER, TRANSLATION_FAILED_PLACEHOLDER]
+
+    def test_failure_is_recorded_without_the_provider_body(self, translator, mocker, caplog):
+        mocker.patch.object(translator, "translate_paragraph", side_effect=TranslationError("boom"))
+        mocker.patch("meeting_converter.translation.translator.time.sleep")
+        with caplog.at_level("WARNING"):
+            translator.translate_paragraphs(["p1"])
+        assert "TranslationError" in caplog.text
+        assert "boom" not in caplog.text
+
+
+class TestTranslateMaxTokens:
+    """MC-G07: 单次请求的 token 上限可配置，默认 8192。"""
+
+    def test_default_max_tokens(self, translator):
+        assert translator.max_tokens == 8192
+
+    def test_configured_max_tokens_is_used(self, sample_config):
+        translator = Translator({**sample_config, "translate_max_tokens": 16384})
+        assert translator.max_tokens == 16384
+
+    def test_payload_carries_the_configured_limit(self, translator, mocker):
+        captured = {}
+        mocker.patch(
+            "meeting_converter.translation.translator.urllib.request.urlopen",
+            side_effect=_capture_payload(captured),
+        )
+        assert translator.translate_paragraph("原文") == "译文"
+        assert captured["max_tokens"] == 8192
+
+    def test_payload_limit_follows_the_configuration(self, sample_config, mocker):
+        translator = Translator({**sample_config, "translate_max_tokens": 2048})
+        captured = {}
+        mocker.patch(
+            "meeting_converter.translation.translator.urllib.request.urlopen",
+            side_effect=_capture_payload(captured),
+        )
+        assert translator.translate_paragraph("原文") == "译文"
+        assert captured["max_tokens"] == 2048
+
+    def test_invalid_max_tokens_is_rejected(self, sample_config):
+        with pytest.raises(ConfigError, match="translate_max_tokens"):
+            Translator({**sample_config, "translate_max_tokens": 0})
 
 
 class TestCleanOutputOnlyTrim:

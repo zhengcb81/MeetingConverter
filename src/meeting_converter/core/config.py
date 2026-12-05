@@ -43,6 +43,7 @@ class Config:
     translate_max_retries: int = 3
     translate_api_timeout: int = 120
     translate_paragraph_delay: float = 0.3
+    translate_max_tokens: int = 8192
 
     # 本地音频检查
     ffprobe_timeout: int = DEFAULT_FFPROBE_TIMEOUT
@@ -75,6 +76,7 @@ class Config:
         _validate_integer("translate_max_retries", self.translate_max_retries, minimum=0)
         _validate_integer("translate_api_timeout", self.translate_api_timeout, minimum=1)
         _validate_nonnegative_number("translate_paragraph_delay", self.translate_paragraph_delay)
+        _validate_integer("translate_max_tokens", self.translate_max_tokens, minimum=1)
 
     def validate_mimo(self) -> None:
         """Validate the endpoint and local probe deadline for MiMo."""

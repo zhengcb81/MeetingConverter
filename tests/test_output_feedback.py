@@ -447,6 +447,50 @@ class TestTranslationFailureKeepsStaleOutput:
         assert writers["original"]["this_round"] is True
 
 
+class TestResumeTranslationSidecar:
+    """断点续译：原文沿用上一轮，译文与对照是本轮新产物。"""
+
+    def test_resume_reports_the_current_original_and_the_new_translations(
+        self, engine, translator, audio_file, tmp_output_dir, sidecar
+    ):
+        transcribe_one(engine, audio_file, tmp_output_dir, translator_obj=None)
+        engine.transcribe.reset_mock()
+        translator.translate_paragraphs.reset_mock()
+
+        result = transcribe_one(engine, audio_file, tmp_output_dir, translator_obj=translator)
+
+        assert result is not None
+        engine.transcribe.assert_not_called()
+        all_rows = read_rows(sidecar)
+        rows = rows_of(sidecar, all_rows[-1]["step_id"])
+        assert row_for(rows, "writer-original")["actual"] == "committed_this_round"
+        assert row_for(rows, "writer-translated")["actual"] == "committed_this_round"
+        assert row_for(rows, "writer-bilingual")["actual"] == "committed_this_round"
+        requested = row_for(rows, "requested-outputs")
+        assert requested["actual"] == "original_translated_bilingual_current"
+        outcome = row_for(rows, "publication-outcome")
+        assert outcome["actual"] == "published_current"
+
+    def test_resume_reports_the_original_bytes_that_are_on_disk(
+        self, engine, translator, audio_file, tmp_output_dir, sidecar
+    ):
+        import hashlib
+
+        transcribe_one(engine, audio_file, tmp_output_dir, translator_obj=None)
+        original = tmp_output_dir / "meeting_原文.txt"
+        before = original.read_bytes()
+
+        transcribe_one(engine, audio_file, tmp_output_dir, translator_obj=translator)
+
+        assert original.read_bytes() == before
+        details = sidecar.with_name(sidecar.name + ".details.jsonl")
+        finished = [
+            row for row in read_rows(details) if row.get("phase") == "finished"
+        ]
+        writers = {w["role"]: w for w in finished[-1]["writers"]}
+        assert writers["original"]["sha256"] == hashlib.sha256(before).hexdigest()
+
+
 class TestSegmentCountMismatch:
     """段数错配：已验收的 writer 在写盘前拒绝。"""
 
