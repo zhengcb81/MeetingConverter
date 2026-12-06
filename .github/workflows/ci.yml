@@ -230,12 +230,12 @@ jobs:
       - name: Inventory every admitted owner test
         run: >-
           python -m pytest -q -p tools.anti_trick_gate_spec.pytest_probe
-          --s6-revision "$S6_REVISION" --s6-evidence s6-collected.json
+          --s6-revision "$S6_REVISION" --s6-evidence s6-${{ matrix.platform }}-collected.json
           --collect-only -m "$S6_MARKS" tests/
       - name: Run the same complete owner suite
         run: >-
           python -m pytest -q -p tools.anti_trick_gate_spec.pytest_probe
-          --s6-revision "$S6_REVISION" --s6-evidence s6-executed.json
+          --s6-revision "$S6_REVISION" --s6-evidence s6-${{ matrix.platform }}-executed.json
           -m "$S6_MARKS" tests/
       - name: Publish actual node receipts
         if: success() || failure()
@@ -247,6 +247,9 @@ jobs:
   coverage:
     name: Dual-platform coverage ledger
     needs: [static, test]
+    if: >-
+      !cancelled() && needs.static.result == 'success' && needs.test.result == 'success'
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:

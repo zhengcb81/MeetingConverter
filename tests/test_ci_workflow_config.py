@@ -78,6 +78,7 @@ def test_actual_discovery_and_execution_are_both_mandatory():
         assert '--s6-revision "$S6_REVISION"' in command
         assert '-m "$S6_MARKS"' in command
         assert "--cov=" not in command
+        assert "${{ matrix.platform }}" in command, "evidence file names must include platform to prevent merge-multiple overwrites"
 
 
 def test_dual_platform_coverage_ledger_is_mandatory():
