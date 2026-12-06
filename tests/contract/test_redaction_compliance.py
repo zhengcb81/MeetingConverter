@@ -164,10 +164,33 @@ def test_redaction_preserves_financial_and_technical_prose(prose):
         ("[Cookie: sid=[REDACTED]]", "[Cookie: sid=[REDACTED]]"),
         ('api_key="[REDACTED]]"', 'api_key="[REDACTED]]"'),
         ('{"password": "[REDACTED]]"}', '{"password": "[REDACTED]]"}'),
+        (
+            "{'Cookie': 'a=synth_rep_12\\r\\n  b=synth_rep_13'}",
+            "{'Cookie': 'a=[redacted]\\r\\n  b=[redacted]'}",
+        ),
     ],
 )
 def test_redaction_preserves_brackets_and_uppercase_redacted_placeholders(sample, expected):
-    """P1-4: 不吞掉外层右方括号，对大写 [REDACTED]] 占位符保持幂等。"""
+    """P1-4: 不吞掉外层右方括号，对大写 [REDACTED]] 与转义折行 Cookie 保持幂等。"""
     once = redact_diagnostic(sample)
     assert once == expected
     assert redact_diagnostic(once) == once
+
+
+@pytest.mark.contract
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "Authorization: Bearer tok_123456\n " + "\\" * 8000 + "x",
+        "token" + " " * 4000 + "=" + " " * 4000 + '"' + "a" * 4000,
+    ],
+)
+def test_redaction_resists_backslash_and_unclosed_quote_redos(payload):
+    """Round-2 ReDoS 回归：反斜杠续行与未闭合引号键值对必须在 50ms 内线性完成。"""
+    import time
+
+    redact_diagnostic("warmup")
+    started = time.perf_counter()
+    redact_diagnostic(payload)
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    assert elapsed_ms < 50.0, f"ReDoS regression: {elapsed_ms:.2f}ms"

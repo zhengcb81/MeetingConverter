@@ -35,7 +35,7 @@ _REAL_NEWLINE = r"(?:\r\n|\r|\n)"
 _ESCAPED_NEWLINE = r"\\{1,4}[rn](?:\\{1,4}[rn])?"
 _ANY_NEWLINE = rf"(?:{_REAL_NEWLINE}|{_ESCAPED_NEWLINE})"
 _LEADING_SPACE = r"(?:[ \t]+|\\{1,4}[t])"
-_LINE_CONTENT = r"(?:(?![\\]+[rn])[^\r\n\"'])*"
+_LINE_CONTENT = r"(?:(?!\\{1,4}[rn])[^\r\n\"'])*"
 _CONTINUATION = rf"(?:[ \t]*{_ANY_NEWLINE}{_LEADING_SPACE}{_LINE_CONTENT})*"
 # 显式 Authorization + scheme 后的凭据：允许短至 6 字符（如 Bearer abc123），
 # 排除已脱敏占位符 "[redacted]" 使用的方括号。
@@ -92,7 +92,7 @@ _COOKIE_HEADER = re.compile(
 )
 _COOKIE_PAIR = re.compile(
     r"(?i)(?<![A-Za-z0-9_.\-])(?P<name>[A-Za-z0-9_.\-]{1,128})="
-    r"(?!\s*(?:[\"']|\\\")?\[redacted\](?:[\]\s;,\"'\}\)]|$))"
+    r"(?!\s*(?:[\"']|\\\")?\[redacted\](?:[\]\s;,\"'\}\)\\]|$))"
     r"(?P<value>\"(?:\\.|[^\"\\\r\n])*\"|'(?:\\.|[^'\\\r\n])*'"
     r"|\\\"(?:[^\"\\\r\n]|\\(?!\"))*\\\"|[^\s;,\"'\}\)\]\\]+)"
 )
@@ -107,7 +107,7 @@ _SECRET_PAIR = re.compile(
     rf"(?i)(?<![A-Za-z0-9_-])"
     rf"(?P<key>(?:\"{_SECRET_PREFIX}{_SECRET_NAME}\"|'{_SECRET_PREFIX}{_SECRET_NAME}'"
     rf"|{_SECRET_PREFIX}{_SECRET_NAME}){_FOLDS}[:=]{_FOLDS})"
-    rf"(?!\s*\[redacted\](?:[\]\s,;&}}\)\"']|$))"
+    rf"(?!\[redacted\](?:[\]\s,;&}}\)\"']|$))"
     rf"(?P<value>\"(?:\\.|[^\"\\\r\n])*\"|'(?:\\.|[^'\\\r\n])*'|[^\s,;&}}\]\)\"']+)"
 )
 _PROVIDER_TOKEN = re.compile(rf"(?<![A-Za-z0-9_]){_PROVIDER}(?![A-Za-z0-9])")
