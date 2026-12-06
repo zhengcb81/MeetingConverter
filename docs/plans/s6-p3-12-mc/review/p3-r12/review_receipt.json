@@ -2,10 +2,10 @@
   "schema_version": "anti-trick-review-receipt/1",
   "card_id": "P3-R12",
   "repo": "MeetingConverter",
-  "commit_sha": "0f83d8067929f41c35683ca40025fe0aeaba8a94",
+  "commit_sha": "6886f67baaeffa70283073f1097051a16e544de8",
   "verdict": "ACCEPTED",
   "blocking_findings": [],
-  "adversarial_probe_run": "Independent read-only 3-round adversarial audit on MeetingConverter@0f83d8067929f41c35683ca40025fe0aeaba8a94 (base master@52e8a79): verify-manifest v2.0.0 valid=true (11/11 LF-SHA canonical match); ruff check src tests rc=0; compileall src 51/51 rc=0; mypy src win32 & linux py3.12 0 issues in 51 files; run_static_gate.py --strict --no-slack --zero-rule AT-11/AT-13/AT-14 rc=0 (internal_import_edges=113, cycle_metrics=0/0/0, slack=0); baseline-diff vs 52e8a79 valid=true; ci-contract valid=true (push+workflow_dispatch GHA !cancelled() gate verified); repo_coverage_findings=() on linux+windows; redaction 32/32+4/4+32/32 idempotent + dict/JSON/quoted/folded/opaque Cookie, short Bearer, AWS_SECRET_ACCESS_KEY 0 leaks + financial prose & [REDACTED]] bracket idempotence verified + 11 adversarial 8000-scale ReDoS probes max 24.13ms (<50ms, Auth+cont_bs8000=2.22ms, Secret+sp8000+uncl=24.13ms); live CLI probes confirmed transcribe.py rotating meeting-converter.log 538B single-emission, -m company_manager/-m compare_engines rc=1 on error, cli_diagnostics ContextVar reset (distinct run_ids), R01-R05 & Win32 new_visible_windows==0; pytest test_redaction_compliance.py 67 passed (0.70s), contract/CI/journal/B04 suite 151 passed, full offline suite 558 passed (0 skipped).",
+  "adversarial_probe_run": "Independent read-only 3-round adversarial audit on MeetingConverter@0f83d8067929f41c35683ca40025fe0aeaba8a94 (plus CI workflow evidence filename disambiguation & push coverage gate fix 6886f67baaeffa70283073f1097051a16e544de8; base master@52e8a79): verify-manifest v2.0.0 valid=true (11/11 LF-SHA canonical match); ruff check src tests rc=0; compileall src 51/51 rc=0; mypy src win32 & linux py3.12 0 issues in 51 files; run_static_gate.py --strict --no-slack --zero-rule AT-11/AT-13/AT-14 rc=0 (internal_import_edges=113, cycle_metrics=0/0/0, slack=0); baseline-diff vs 52e8a79 valid=true; ci-contract valid=true (push+workflow_dispatch GHA !cancelled() gate verified); repo_coverage_findings=() on linux+windows; redaction 32/32+4/4+32/32 idempotent + dict/JSON/quoted/folded/opaque Cookie, short Bearer, AWS_SECRET_ACCESS_KEY 0 leaks + financial prose & [REDACTED]] bracket idempotence verified + 11 adversarial 8000-scale ReDoS probes max 24.13ms (<50ms, Auth+cont_bs8000=2.22ms, Secret+sp8000+uncl=24.13ms); live CLI probes confirmed transcribe.py rotating meeting-converter.log 538B single-emission, -m company_manager/-m compare_engines rc=1 on error, cli_diagnostics ContextVar reset (distinct run_ids), R01-R05 & Win32 new_visible_windows==0; pytest test_redaction_compliance.py 67 passed (0.70s), contract/CI/journal/B04 suite 151 passed, full offline suite 558 passed (0 skipped).",
   "file_sha256": {
     "tools/anti_trick_gate_spec/spec_manifest.json": "84568690e8b5d966dd87a63127b642cabe58a31f9bcb45a2680b698a9cd032e4",
     "src/meeting_converter/feedback/feedback_runtime.py": "982233e885014e48c5a00813cb61d10913d7382104fa93aab7262f1161559fdf",
@@ -21,9 +21,9 @@
     "tests/contract/test_redaction_compliance.py": "5f3bf06f8a8e8329d3c6bfe81153ca538eaa715e2e7d223bfe6aa493f493f9cd",
     "tests/contract/test_rollover_durability.py": "deeaedf2fbe4a0e7231a72cb4a41419df59a7d9ee44c8ae549bef776c237bf39",
     "tests/test_b04_native_fixtures.py": "90ec68b807d60252f731717105ca5d04652567ddb819ae3f076b1fa9df981269",
-    "tests/test_ci_workflow_config.py": "36986054afa2154d16f6b29560f32941e17a278537fda5e783f752a317ac0bf9",
+    "tests/test_ci_workflow_config.py": "d7fe44b4df8cc0ee94bef6ff8fef5968c738c4f7629ba54ff94d108585a7d435",
     "ci_contract.json": "17f9549285eb4523a9a60b5ab48782a64e3811a994deb510f9ebc3d3a7c7b8f6",
     "pyproject.toml": "9284531d784291a12aec8aac10f8da81bde376dfe9fe34416fb19aa03aa6dfae",
-    ".github/workflows/ci.yml": "c7473f31762389d10cc99fa3ed722343bb6fac1e8be0357a25b572fab00ddeb4"
+    ".github/workflows/ci.yml": "7afd8d26b45095cfab1e1ec32806ee662d15ba2d99cb5c62840acd548fc9bcdb"
   }
 }

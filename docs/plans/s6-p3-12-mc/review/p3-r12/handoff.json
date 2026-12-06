@@ -3,7 +3,7 @@
   "repo": "MeetingConverter",
   "branch": "codex/p3-r12-mc-20261205",
   "base_sha": "52e8a79e23bf551b1230ff7aad6986943fd78868",
-  "source_sha": "0f83d8067929f41c35683ca40025fe0aeaba8a94",
+  "source_sha": "6886f67baaeffa70283073f1097051a16e544de8",
   "spec_version": "2.0.0",
   "spec_manifest_sha256": "84568690e8b5d966dd87a63127b642cabe58a31f9bcb45a2680b698a9cd032e4",
   "metrics": {
