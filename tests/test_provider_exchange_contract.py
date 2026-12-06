@@ -1,17 +1,17 @@
 import hashlib
-from io import BytesIO
 import json
-from pathlib import Path
 import time
 import urllib.error
 import urllib.request
+from io import BytesIO
+from pathlib import Path
 
 import pytest
 
+from meeting_converter.core.exceptions import TranslationError
+from meeting_converter.engines.mimo import MiMoEngine
 from meeting_converter.feedback.feedback_runtime import FEEDBACK_STATE_ROOT_ENV
 from meeting_converter.feedback.local_diagnostics import cli_diagnostics
-from meeting_converter.engines.mimo import MiMoEngine
-from meeting_converter.core.exceptions import TranslationError
 from meeting_converter.translation.translator import Translator
 
 

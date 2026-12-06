@@ -16,14 +16,14 @@
 from __future__ import annotations
 
 import base64
-from http.client import IncompleteRead
 import json
 import os
 import sys
-from threading import Event
 import time
 import urllib.error
+from http.client import IncompleteRead
 from pathlib import Path
+from threading import Event
 
 SIGNAL = "engine-calls"
 
@@ -240,8 +240,8 @@ def _install(repo: Path, root: Path, scenario: str):
         "mimo-pause-body",
     ):
         # 真实 MiMoEngine + 确定性 transport：不访问网络、不外发音频。
-        from meeting_converter.audio import audio_utils
         import meeting_converter.engines.mimo as mimo_module
+        from meeting_converter.audio import audio_utils
         from meeting_converter.engines.mimo import MiMoEngine
 
         time.sleep = lambda _seconds: None  # 固定重试退避，测试不真等 6 秒

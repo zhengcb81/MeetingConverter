@@ -12,6 +12,7 @@ from .delivery import DeliveringRecorder
 from .feedback_runtime import (
     FEEDBACK_DIR_ENV,
     FEEDBACK_OUT_ENV,
+    current_run_identity,
     resolve_run_identity,
     resolve_state_root,
 )
@@ -55,7 +56,11 @@ def recorder_from_env(
     目的地不合法时返回 None：旁路永远不能让主任务失败。
     """
     env = os.environ if environ is None else environ
-    run_id, attempt_id = resolve_run_identity(env)
+    if environ is None:
+        run_id, attempt_id = current_run_identity(env)
+    else:
+        # An explicit mapping is this call's own identity, not the ambient one.
+        run_id, attempt_id = resolve_run_identity(env)
 
     raw = env.get(FEEDBACK_OUT_ENV)
     if isinstance(raw, str) and raw.strip():

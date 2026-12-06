@@ -9,9 +9,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from meeting_converter.engines.mimo import MiMoEngine
 from meeting_converter.feedback.observation_store import FeedbackRecorder
 from meeting_converter.feedback.operation import OperationFeedback
-from meeting_converter.engines.mimo import MiMoEngine
 
 
 def test_mimo_call_api_retries_and_logs_warning_instead_of_name_error(mocker, caplog):

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-import pytest
-
 from meeting_converter.engines.base import TranscriptionResult, UnsupportedFormatError
 from meeting_converter.engines.fallback import FallbackEngine
 

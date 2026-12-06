@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from meeting_converter.pipeline.company import extract_company_from_filename, get_company_context, get_corrections
+from meeting_converter.pipeline.company import (
+    extract_company_from_filename,
+    get_company_context,
+    get_corrections,
+)
 
 
 @pytest.fixture

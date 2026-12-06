@@ -24,6 +24,7 @@ from ..feedback.schema import (
 from ..feedback.session import FeedbackSession
 from ..pipeline.formatter import fmt_ts
 from ..pipeline.output import (
+    LoadedOriginal,
     OriginalFormatError,
     load_original,
     write_bilingual,
@@ -184,10 +185,10 @@ def transcribe_one(
         record_event("file", "reused", **identity)
         return None
 
-    resumed = None
+    resumed: Optional[LoadedOriginal] = None
     if resume_translation:
         try:
-            resumed = load_original(original_file)
+            candidate = load_original(original_file)
         except (OSError, UnicodeError, OriginalFormatError) as exc:
             # 读不回原文就老实重跑整轮：不能拿半对的原文去翻译。
             record_failure(
@@ -195,9 +196,9 @@ def transcribe_one(
                 exc,
                 notice=(logger, f"已有原文无法复用，回退完整转写: {type(exc).__name__}"),
             )
-            resumed = None
             resume_translation = False
         else:
+            resumed = candidate
             feedback.note_engine_not_started()
             logger.info(
                 f"复用已有原文，跳过转写: {audio_path.name} ({len(resumed.paragraphs)} 段)"
@@ -215,7 +216,7 @@ def transcribe_one(
             stt_timer = Timer()
             try:
                 with stt_timer:
-                    if resume_translation:
+                    if resumed is not None:
                         # 已有原文：直接用它跑翻译，引擎一次都不调用。
                         paragraphs = resumed.paragraphs
                         lang = resumed.language

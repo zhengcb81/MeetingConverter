@@ -6,8 +6,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from meeting_converter.pipeline.pipeline import transcribe_one
 from meeting_converter.engines.base import Segment, TranscriptionResult
+from meeting_converter.pipeline.pipeline import transcribe_one
 
 
 @pytest.fixture
@@ -198,8 +198,8 @@ def test_cli_context_uses_owned_company_record_without_reading_external_graph(
 
     import yaml
 
-    import meeting_converter.pipeline.company as company
     import meeting_converter.cli.transcribe_command as transcribe
+    import meeting_converter.pipeline.company as company
 
     audio = tmp_path / "FinDeskAlias_20260701.mp3"
     audio.write_bytes(b"synthetic audio")

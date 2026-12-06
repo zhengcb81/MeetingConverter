@@ -133,7 +133,8 @@ class StartupFeedback:
             return
         try:
             finalize()
-        except Exception as exc:  # 交付失败不影响业务返回
+        except Exception as exc:  # 交付失败不影响业务返回，但必须留下本仓诊断
+            record_failure("feedback_delivery", exc)
             recorder.note_failure(f"feedback_write_failed:{type(exc).__name__}")
 
 

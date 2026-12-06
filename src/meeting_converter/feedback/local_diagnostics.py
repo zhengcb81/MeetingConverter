@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import logging
+import logging.handlers
 import os
 import sys
 from contextlib import contextmanager, suppress
@@ -14,15 +15,19 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import lru_cache, wraps
 from pathlib import Path
+from typing import NoReturn
 
-from ..feedback.diagnostic_storage import append_jsonl
+from ..feedback.diagnostic_storage import append_jsonl, is_transient_rollover_error
 from ..feedback.feedback_runtime import (
     ADAPTER_VERSION,
     FEEDBACK_DIR_ENV,
     FEEDBACK_OUT_ENV,
     FEEDBACK_STATE_ROOT_ENV,
+    bind_run_identity,
+    current_run_identity,
     diagnostic_trace,
     redact_diagnostic,
+    reset_run_identity,
     resolve_run_identity,
     resolve_state_root,
 )
@@ -65,11 +70,18 @@ _IMPLEMENTATION_FILES = (
     'translation/translator.py',
 )
 _ROTATE_BYTES = 1024 * 1024
+#: 标准 logging 的根包：所有生产模块的 logger 都挂在它下面。
+PACKAGE_LOGGER = "meeting_converter"
+_LOG_FILE_NAME = "meeting-converter.log"
+
+_stderr_warned: set[str] = set()
 
 
 def _stderr_notice(error_type: str) -> None:
-    if sys.stderr is None:
+    """One controlled warning per failure kind: a broken log never floods stderr."""
+    if sys.stderr is None or error_type in _stderr_warned:
         return
+    _stderr_warned.add(error_type)
     with suppress(OSError, ValueError):
         print(f"meeting-converter diagnostic_log_unavailable error_type={error_type}", file=sys.stderr)
 
@@ -77,7 +89,7 @@ def _stderr_notice(error_type: str) -> None:
 class DiagnosticArgumentParser(argparse.ArgumentParser):
     """Preserve argparse's usage output and exit status with safe input excerpts."""
 
-    def error(self, message: str) -> None:
+    def error(self, message: str) -> NoReturn:
         super().error(redact_diagnostic(message))
 
 
@@ -112,16 +124,18 @@ def _paths(name: str) -> tuple[Path, ...]:
 
 
 class _Journal:
+    """One owned JSONL stream. The handle is reused so a broken log warns once."""
+
     def __init__(self, name: str):
-        self._destinations = _paths(name)
-        self._run, self._attempt = resolve_run_identity(os.environ)
+        self._name = name
         self._failure_reported = False
 
     def write(self, fields: dict) -> None:
+        run, attempt = current_run_identity()
         row = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
-            "run_id": self._run,
-            "attempt_id": self._attempt,
+            "run_id": run,
+            "attempt_id": attempt,
             "implementation": ADAPTER_VERSION,
             "projection_version": ADAPTER_VERSION,
             "implementation_sha256": _implementation_sha256(),
@@ -133,7 +147,7 @@ class _Journal:
             self._report_unavailable(type(error).__name__)
             return
         failure = "OSError"
-        for destination in self._destinations:
+        for destination in _paths(self._name):
             try:
                 append_jsonl(destination, line, rotate_bytes=_ROTATE_BYTES)
             except (OSError, ValueError) as error:
@@ -148,6 +162,18 @@ class _Journal:
             _stderr_notice(error_type)
 
 
+_JOURNALS: dict[str, _Journal] = {}
+
+
+def _journal(name: str) -> _Journal:
+    """Reuse one journal per stream: a library call must not reopen it per event."""
+    journal = _JOURNALS.get(name)
+    if journal is None:
+        journal = _Journal(name)
+        _JOURNALS[name] = journal
+    return journal
+
+
 @dataclass(frozen=True)
 class _Scope:
     journal: _Journal
@@ -158,19 +184,102 @@ class _Scope:
 _STEP: ContextVar[_Scope | None] = ContextVar("meeting_step", default=None)
 
 
+class _RotatingDiagnosticHandler(logging.handlers.RotatingFileHandler):
+    """A rotating file handler that survives a reader holding the old generation."""
+
+    def doRollover(self) -> None:
+        try:
+            super().doRollover()
+        except OSError as error:
+            if not is_transient_rollover_error(error):
+                raise
+            # A reader still holds the current generation: keep writing to it
+            # and try the rotation again on the next record.
+            if self.stream is None and not self.delay:
+                self.stream = self._open()
+
+    def handleError(self, record: logging.LogRecord) -> None:
+        _stderr_notice("log_write_failed")
+
+
+def _file_handler() -> logging.Handler | None:
+    try:
+        destination = resolve_state_root(os.environ) / "logs" / _LOG_FILE_NAME
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        handler = _RotatingDiagnosticHandler(
+            destination, maxBytes=_ROTATE_BYTES, backupCount=2, encoding="utf-8"
+        )
+    except (OSError, ValueError):
+        # 辅助通道缺席时静默降级：stderr 的受控告警由 journal 独占，
+        # journal 仍会把每条诊断写进自己的目的地。
+        return None
+    handler.setFormatter(DiagnosticFormatter("%(asctime)s %(levelname)s %(message)s"))
+    return handler
+
+
+def _active_package_logger() -> str:
+    """Resolve the active package root logger name (e.g. 'src.meeting_converter' for transcribe.py)."""
+    parts = __name__.split(".")
+    if len(parts) >= 3 and parts[-2] == "feedback":
+        return ".".join(parts[:-2])
+    return PACKAGE_LOGGER
+
+
+def configure_package_logging(*, verbose: bool = False) -> logging.Logger:
+    """Attach the standard logging to the package root and its rotating file.
+
+    Progress still reaches stderr; the same records also land in one rotating
+    file next to the diagnostic journal. When invoked from a source-checkout
+    wrapper (``src.meeting_converter.*``), both sibling roots share one
+    rotating file handler without disabling propagation to stderr.
+    """
+    level = logging.DEBUG if verbose else logging.INFO
+    names = tuple(dict.fromkeys((PACKAGE_LOGGER, _active_package_logger())))
+    loggers = [logging.getLogger(name) for name in names]
+    for target in loggers:
+        target.setLevel(level)
+    existing = next(
+        (
+            handler
+            for target in loggers
+            for handler in target.handlers
+            if isinstance(handler, _RotatingDiagnosticHandler)
+        ),
+        None,
+    )
+    handler = existing if existing is not None else _file_handler()
+    if handler is not None:
+        for target in loggers:
+            if not any(isinstance(item, _RotatingDiagnosticHandler) for item in target.handlers):
+                target.addHandler(handler)
+    return loggers[-1]
+
+
+def bootstrap_runtime(*, verbose: bool = False) -> logging.Logger:
+    """Prepare the package runtime before an entry point does any work.
+
+    Every production entry point calls this: the standard logging then has one
+    root package logger and one rotating file next to the diagnostic journal.
+    """
+    return configure_package_logging(verbose=verbose)
+
+
 @contextmanager
 def cli_diagnostics(name: str):
     """Bind this invocation without attaching a handler to process-global logging."""
-    token = _STEP.set(_Scope(_Journal(name)))
+    step_token = _STEP.set(_Scope(_journal(name)))
+    identity = resolve_run_identity(os.environ)
+    identity_token = bind_run_identity(identity, "invocation")
     try:
-        yield
+        yield identity
     finally:
-        _STEP.reset(token)
+        reset_run_identity(identity_token)
+        _STEP.reset(step_token)
 
 
 @contextmanager
 def operation_scope(step_id: str, input_id: str):
-    scope = _STEP.get() or _Scope(_Journal("library"))
+    scope = _STEP.get() or _Scope(_journal("library"))
     token = _STEP.set(replace(scope, step_id=step_id, input_id=input_id))
     try:
         yield
@@ -180,13 +289,15 @@ def operation_scope(step_id: str, input_id: str):
 
 def record_event(stage: str, phase: str, **facts) -> None:
     """Write caller-owned status and input references without raw content."""
-    scope = _STEP.get() or _Scope(_Journal("library"))
+    scope = _STEP.get() or _Scope(_journal("library"))
     identity = {} if scope.step_id is None else {"step_id": scope.step_id, "input_id": scope.input_id}
     scope.journal.write({**identity, **facts, "stage": stage, "phase": phase})
 
 
 def record_failure(
-    stage: str, error: BaseException, *,
+    stage: str,
+    error: BaseException,
+    *,
     notice: tuple[logging.Logger, str] | None = None,
     notice_context: dict | None = None,
     **facts,

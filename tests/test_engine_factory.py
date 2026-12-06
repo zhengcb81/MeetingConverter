@@ -7,11 +7,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from meeting_converter.engines.factory import create_engine
-from meeting_converter.engines.whisper import WhisperEngine
-from meeting_converter.engines.mimo import MiMoEngine
-from meeting_converter.engines.fallback import FallbackEngine
 from meeting_converter.engines.base import TranscriptionEngine
+from meeting_converter.engines.factory import create_engine
+from meeting_converter.engines.fallback import FallbackEngine
+from meeting_converter.engines.mimo import MiMoEngine
+from meeting_converter.engines.whisper import WhisperEngine
 
 
 @pytest.fixture

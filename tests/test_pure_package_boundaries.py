@@ -1,7 +1,7 @@
 """Real import isolation of the installed package's pure modules."""
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from subprocess_support import fixture_environment, run_child
 

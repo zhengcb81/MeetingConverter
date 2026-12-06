@@ -9,9 +9,9 @@ from unittest.mock import Mock
 import pytest
 from subprocess_support import fixture_environment, run_child
 
-from meeting_converter.pipeline.pipeline import transcribe_one
-from meeting_converter.engines.base import Segment, TranscriptionResult
 from meeting_converter.core.exceptions import TranslationError
+from meeting_converter.engines.base import Segment, TranscriptionResult
+from meeting_converter.pipeline.pipeline import transcribe_one
 
 OWNER = "meeting-converter"
 CLI = Path(__file__).resolve().parents[1] / "feedback_owner.py"

@@ -5,13 +5,21 @@ from __future__ import annotations
 import sys
 import time
 from pathlib import Path
+from typing import Optional
 
 from ..core.config import load_config
 from ..engines.factory import create_engine
-from ..feedback.local_diagnostics import diagnosed_command, record_failure
+from ..feedback.local_diagnostics import bootstrap_runtime, diagnosed_command, record_failure
 
 
-def compare_engines(audio_path: str, language: str = None):
+def _warn(message: str) -> None:
+    """Error notices belong on stderr: stdout carries the comparison report only."""
+    if sys.stderr is None:
+        return
+    print(message, file=sys.stderr)
+
+
+def compare_engines(audio_path: str, language: Optional[str] = None) -> int:
     """对比 MiMo 和 Whisper 引擎的转写结果。"""
     cfg = load_config()
 
@@ -33,7 +41,7 @@ def compare_engines(audio_path: str, language: str = None):
         print(f"  文本长度: {len(mimo_text)} 字符")
     except Exception as e:
         record_failure("compare_mimo", e)
-        print(f"  错误: {type(e).__name__}")
+        _warn(f"  错误: {type(e).__name__}")
         mimo_text = None
         mimo_time = 0
 
@@ -51,7 +59,7 @@ def compare_engines(audio_path: str, language: str = None):
         print(f"  文本长度: {len(whisper_text)} 字符")
     except Exception as e:
         record_failure("compare_whisper", e)
-        print(f"  错误: {type(e).__name__}")
+        _warn(f"  错误: {type(e).__name__}")
         whisper_text = None
         whisper_time = 0
 
@@ -94,13 +102,16 @@ def compare_engines(audio_path: str, language: str = None):
     elif whisper_text:
         print("\n仅 Whisper 转写成功")
     else:
-        print("\n两个引擎都失败了")
+        _warn("\n两个引擎都失败了")
+        return 1
+    return 0
 
 
 @diagnosed_command("compare-engines")
 def main():
+    bootstrap_runtime()
     if len(sys.argv) < 2:
-        print("用法: python compare_engines.py <音频文件> [语言]")
+        _warn("用法: python compare_engines.py <音频文件> [语言]")
         sys.exit(1)
 
     if sys.argv[1:] in (["-h"], ["--help"]):
@@ -109,8 +120,8 @@ def main():
 
     audio_file = sys.argv[1]
     lang = sys.argv[2] if len(sys.argv) > 2 else None
-    compare_engines(audio_file, lang)
+    return compare_engines(audio_file, lang)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

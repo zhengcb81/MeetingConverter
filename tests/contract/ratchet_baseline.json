@@ -1,13 +1,21 @@
 {
   "constant_shapes": {
     "src/meeting_converter/audio/audio_utils.py:MIMO_SUPPORTED": "7f9905966e9ce1780f56305ffad0820211ddf75b86248678a8820fa622b5ad0f",
-    "src/meeting_converter/audio/audio_utils.py:_MEDIA_PROCESS_FLAGS": "7466eae8e1d63106c118c14b6785d3b662d861eb5113c6c5e462e47ed23a9963",
     "src/meeting_converter/engines/mimo.py:MIME_MAP": "ec66d9b5352c8af36fd98cbae485ae0d7cf98489131331cc733a7172cbead4c7",
-    "src/meeting_converter/feedback/feedback_runtime.py:_AUTH_HEADER": "ad2cca56ed074972ef137af613072bd4b564aadf758e3e826038740f85677517",
-    "src/meeting_converter/feedback/feedback_runtime.py:_CREDENTIAL": "a48fb1a4e9e62323a6e5493420a3eee11701a5457e7c3c8ea6ffb5d1c351e915",
-    "src/meeting_converter/feedback/feedback_runtime.py:_ESCAPED_LAYOUT": "9a217669a469359b8831d17bbf1975c5cfeaadc6295c18e5c36766f128e3ca2e",
-    "src/meeting_converter/feedback/feedback_runtime.py:_LAYOUT": "8f82289c61738513303c6845bd7694024024e4b20fde5147bd358819669b4fa1",
+    "src/meeting_converter/feedback/feedback_runtime.py:_ALREADY_REDACTED": "eaf9047dc76b77f3f608a477a50b9eac5aa099b4c7a43898c53abb43d7d15303",
+    "src/meeting_converter/feedback/feedback_runtime.py:_AUTH_HEADER": "4595cfe90d7fa0db690ffec6289b6c020cbfe1c762b9e170b028ff60422fb48a",
+    "src/meeting_converter/feedback/feedback_runtime.py:_BARE_SCHEME": "5fd51bcf4bf174bd9eb7768ad68456018378350eb0180d926b741870e25df7a4",
+    "src/meeting_converter/feedback/feedback_runtime.py:_COOKIE_DICT_HEADER": "8c7efd7efb1d00f74e0a98750d2d1b49957ac8b67697059002d2c163ccbc2290",
+    "src/meeting_converter/feedback/feedback_runtime.py:_COOKIE_HEADER": "d558aefd25df8269d3241f0d47ee760f6fac75d8fa6cdc09457ed9aa1aa3ef40",
+    "src/meeting_converter/feedback/feedback_runtime.py:_COOKIE_OPAQUE": "0e1ef806ad9f37629d4d0d3e5179588da83ff5ecc99372a98b253e2a13b2722e",
+    "src/meeting_converter/feedback/feedback_runtime.py:_COOKIE_PAIR": "08b797e9a0b3be5466bcde5b5584c166a2d86e6e8e882843086556fa1a9340a7",
+    "src/meeting_converter/feedback/feedback_runtime.py:_NON_SECRET_TOKEN_KEY": "1f8e4bb76656b3c315c7e1bea1cd4a37b3e7b189008723383367409169d28d15",
+    "src/meeting_converter/feedback/feedback_runtime.py:_PROVIDER_TOKEN": "3d606ee95190aeaa3141a722447a5734ad8c7bac196f5158c9592a66d07b5063",
+    "src/meeting_converter/feedback/feedback_runtime.py:_RUN_IDENTITY": "db28ed659d8d30c3a471d8fff6337b1c364aac7ff56071223eb77b432e691164",
+    "src/meeting_converter/feedback/feedback_runtime.py:_SECRET_PAIR": "3a43b20377e178ff12188e992ce7283ef82e59674f63f9893ee7b537586365b4",
+    "src/meeting_converter/feedback/feedback_runtime.py:_URL_USERINFO": "92732feddf506eab38503c4f232d09bac8927acda768cc72dcc6cd17bf345478",
     "src/meeting_converter/feedback/local_diagnostics.py:_IMPLEMENTATION_FILES": "748c89f1f26d62ebde53b46b40a8b23cee33dd5b5f5ff0322340ec4bf0f8d04a",
+    "src/meeting_converter/feedback/local_diagnostics.py:_JOURNALS": "195994bce1c51fd4b0166d060b283e0c4166eb662736a569f291925f48b7e3fd",
     "src/meeting_converter/feedback/local_diagnostics.py:_STEP": "13467b9b33a5c26e9db18f89eaf7840421c5ad201de593cd191b3627cc7f3f08",
     "src/meeting_converter/feedback/owner.py:ACTIONS": "8325ab4721143cfd85f27e766d495b7df254cc04912c6a5751cd0b8b54a2b737",
     "src/meeting_converter/feedback/owner.py:FAILED": "4b7b55fd6963410d87f06d5650acbe1caddaafcdd6f2c9281f1fdf21b33dfa53",
@@ -19,10 +27,18 @@
     "src/meeting_converter/feedback/owner.py:_STARTUP_FAILURES": "d44f01028132fe9bf1771ae560db1f0d9fa39632b8c33942a68ab610f819a66a",
     "src/meeting_converter/feedback/schema.py:DISPOSITIONS": "051d81e0346d3420581cdfe2cc5a9165b33a396619713d24e2db206292872a2e",
     "src/meeting_converter/feedback/schema.py:ROLES": "5777cc170fd8516069d1272c5016d247cbbb1243a290b640e82e7532f3220579",
-    "src/meeting_converter/pipeline/batch.py:AUDIO_EXTENSIONS": "91f49640f3117a36e92fabdf728d5eae46ee5355f602658ed6ebd0f6bbede997",
+    "src/meeting_converter/pipeline/batch.py:AUDIO_EXTENSIONS": "8001fdfe23e57ad00f406756457d149da4917bc6c3d5ee8eed98ef533405009f",
     "src/meeting_converter/pipeline/company.py:COMPANIES_FILE": "940269eaf615d559f288c201d1642f3f207c2eb62de95b2b83a9841389b99c0d",
     "src/meeting_converter/pipeline/company.py:_FALLBACK": "858b4c2513d31b11c18cee5a9d0a7a155ecad6ff6b63b3b55defd6ed41db8c65",
+    "src/meeting_converter/pipeline/output.py:_CLOCK_LINE": "adb1dd16e443135b22d588bbf8f1ff57099374949721d48b72a42cfd79667ed4",
+    "src/meeting_converter/pipeline/output.py:_LANGUAGE_LINE": "4947222a344d7e11fb3c87d577b9ca73d13ebc56b0c5f5a77dbf46e3c8e9ebbe",
+    "src/meeting_converter/pipeline/output.py:_TIMESTAMP_LINE": "b224869bff31f39cedb13ca00ab78cc98c585ea9da90509871a8d32c1314b083",
     "src/meeting_converter/translation/text_merger.py:SENTENCE_ENDERS": "c1e431fcb65b08bd547b14134d521d796f85c6bdc15cf7f4023b7b214f93d8d1"
+  },
+  "cycle_metrics": {
+    "cycle_edge_count": 0,
+    "cycle_node_count": 0,
+    "scc_count": 0
   },
   "findings": [
     {
@@ -38,7 +54,8 @@
       "signal": "deferred-import:meeting_converter.cli.transcribe_command"
     }
   ],
-  "schema": "s6-static-baseline/1",
+  "internal_import_edges": 113,
+  "schema": "s6-static-baseline/2",
   "source_files": [
     "company_manager.py",
     "compare_engines.py",
@@ -46,6 +63,7 @@
     "src/meeting_converter/__init__.py",
     "src/meeting_converter/audio/__init__.py",
     "src/meeting_converter/audio/audio_utils.py",
+    "src/meeting_converter/audio/local_input.py",
     "src/meeting_converter/cli/__init__.py",
     "src/meeting_converter/cli/company_manager.py",
     "src/meeting_converter/cli/compare_engines.py",
@@ -94,5 +112,6 @@
     "src/meeting_converter/translation/text_merger.py",
     "src/meeting_converter/translation/translator.py",
     "transcribe.py"
-  ]
+  ],
+  "spec_version": "2.0.0"
 }

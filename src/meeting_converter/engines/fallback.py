@@ -67,9 +67,10 @@ class FallbackEngine:
         language: Optional[str],
         initial_prompt: Optional[str],
     ) -> TranscriptionResult:
-        if self._fallback is None:
+        fallback = self._fallback
+        if fallback is None:
             try:
-                self._fallback = self._fallback_factory()
+                fallback = self._fallback_factory()
             except Exception as exc:
                 record_failure("fallback_initialization", exc)
                 self._events.append(
@@ -80,10 +81,11 @@ class FallbackEngine:
                     }
                 )
                 raise
+            self._fallback = fallback
             self._events.append(
                 {
                     "event": "fallback_engaged",
-                    "engine": type(self._fallback).__name__,
+                    "engine": type(fallback).__name__,
                 }
             )
-        return self._fallback.transcribe(audio_path, language, initial_prompt)
+        return fallback.transcribe(audio_path, language, initial_prompt)

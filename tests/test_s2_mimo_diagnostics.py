@@ -31,8 +31,8 @@ import pytest
 from f4_child_runner import MIMO_SYNTHETIC_KEY, MIMO_VENDOR_BODY
 from subprocess_support import fixture_environment, open_child, run_child
 
-from meeting_converter.engines.mimo import MiMoEngine
 from meeting_converter.core.exceptions import EngineError
+from meeting_converter.engines.mimo import MiMoEngine
 
 REPO = Path(__file__).resolve().parents[1]
 RUNNER = Path(__file__).resolve().parent / "f4_child_runner.py"
@@ -601,7 +601,8 @@ class TestRealEntryDiagnostics:
         result = _run_child(root, "no-input")
 
         assert result["exit"] == 1
-        assert "错误: 未找到音频文件" in result["stdout"]
+        assert "错误: 未找到音频文件" in result["stderr"]
+        assert result["stdout"] == ""
         assert "Traceback" not in result["stdout"]
         assert "Traceback" not in result["stderr"]
         rows = _read_jsonl(root / "feedback.jsonl")

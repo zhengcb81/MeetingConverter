@@ -21,6 +21,7 @@ import json
 import logging
 import sys
 from pathlib import Path
+from typing import Optional
 
 from ..core.config import load_config, normalize_config
 from ..core.exceptions import ConfigError
@@ -28,6 +29,7 @@ from ..engines.factory import create_engine
 from ..feedback.local_diagnostics import (
     DiagnosticArgumentParser,
     DiagnosticFormatter,
+    configure_package_logging,
     record_failure,
 )
 from ..feedback.schema import (
@@ -42,6 +44,13 @@ from ..translation.translator import Translator
 from .transcribe_entry import execute_transcribe, transcribe_startup
 
 logger = logging.getLogger(__name__)
+
+
+def _warn(message: str) -> None:
+    """Error notices belong on stderr: stdout stays a clean machine channel."""
+    if sys.stderr is None:
+        return
+    print(message, file=sys.stderr)
 
 FINANCIAL_PROMPT_ZH = (
     "以下是投资者电话会议的内容，涉及财务报告、营收、净利润、毛利率、"
@@ -114,18 +123,19 @@ def run_transcription(startup) -> int:
         )
         raise
 
-    # 配置 logging
+    # 配置 logging：进度仍走 stderr，标准日志同时落到根包的轮转文件。
     log_level = logging.DEBUG if args.verbose else logging.INFO
     progress = logging.StreamHandler(sys.stderr)
     progress.setFormatter(DiagnosticFormatter("%(asctime)s %(levelname)s %(message)s"))
     logging.basicConfig(level=log_level, handlers=[progress])
+    configure_package_logging(verbose=args.verbose)
 
     # 请求意图在初始边界保存：翻译是否被请求与翻译器是否可用是两件事。
     translate_requested = not args.no_translate
 
     audio_files = get_audio_files(args.input)
     if not audio_files:
-        print("错误: 未找到音频文件")
+        _warn("错误: 未找到音频文件")
         record_failure("input", FileNotFoundError())
         startup.record_outcome(
             STARTUP_REQUEST_REJECTED,
@@ -143,7 +153,7 @@ def run_transcription(startup) -> int:
         whisper_compute_type=args.compute_type,
     )
     overrides = {key: value for key, value in cli_values.items() if value is not None}
-    missing_config = None
+    missing_config: Optional[BaseException] = None
     try:
         try:
             raw = load_config() if args.config is None else load_config(args.config)
@@ -169,7 +179,7 @@ def run_transcription(startup) -> int:
     try:
         output_dir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        logger.info("错误: 输出目录不可用: %s", type(exc).__name__)
+        logger.error("错误: 输出目录不可用: %s", type(exc).__name__, exc_info=True)
         record_failure("output_dir", exc)
         startup.record_outcome(
             STARTUP_LOCAL_IO_FAILED,
@@ -181,18 +191,18 @@ def run_transcription(startup) -> int:
         return 1
 
     translator_obj = None
-    translator_error = None
+    translator_error: Optional[BaseException] = None
     if translate_requested:
         if missing_config is not None:
             translator_error = missing_config
-            logger.info("翻译器不可用 (仅转写): config.json 缺失")
+            logger.error("翻译器不可用 (仅转写): config.json 缺失", exc_info=missing_config)
         else:
             try:
                 translator_obj = Translator(settings)
                 logger.info(f"翻译引擎: DeepSeek ({translator_obj.model})")
             except Exception as e:
                 translator_error = e
-                logger.info("翻译器不可用 (仅转写): %s", type(e).__name__)
+                logger.error("翻译器不可用 (仅转写): %s", type(e).__name__, exc_info=True)
                 record_failure("translator_init", e)
     translator_ready = translator_obj is not None
     translator_error_type = (
@@ -202,9 +212,8 @@ def run_transcription(startup) -> int:
     language = settings.language
     engine_choice = settings.transcription_engine
 
-    prompt = args.prompt or {"zh": FINANCIAL_PROMPT_ZH, "en": FINANCIAL_PROMPT_EN}.get(
-        language, FINANCIAL_PROMPT_MIXED
-    )
+    prompts: dict[Optional[str], str] = {"zh": FINANCIAL_PROMPT_ZH, "en": FINANCIAL_PROMPT_EN}
+    prompt = args.prompt or prompts.get(language, FINANCIAL_PROMPT_MIXED)
 
     try:
         engine = create_engine(
@@ -212,7 +221,7 @@ def run_transcription(startup) -> int:
             settings.whisper_device, settings.whisper_compute_type,
         )
     except Exception as exc:
-        logger.info("错误: 转写引擎初始化失败: %s", type(exc).__name__)
+        logger.error("错误: 转写引擎初始化失败: %s", type(exc).__name__, exc_info=True)
         record_failure("engine_init", exc)
         startup.record_outcome(
             STARTUP_INITIALIZATION_FAILED,

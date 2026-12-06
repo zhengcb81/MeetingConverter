@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from ..feedback.local_diagnostics import record_failure
+from ..feedback.local_diagnostics import bootstrap_runtime, record_failure
 from .transcribe_entry import execute_transcribe, fail_initialization, transcribe_startup
 
 
 def main() -> int:
+    bootstrap_runtime()
     with transcribe_startup() as startup:
         try:
             from .transcribe_command import run_transcription

@@ -40,8 +40,12 @@ class AudioProbe:
 @contextmanager
 def prepare_mimo_audio(
     path: str, *, timeout: float
-) -> Iterator[Tuple[str, str, float]]:
-    """Yield a provider-compatible recording and duration, preserving the original."""
+) -> Iterator[Tuple[str, Optional[str], float]]:
+    """Yield a provider-compatible recording and duration, preserving the original.
+
+    The format stays unknown when the probe is unavailable: the caller then
+    falls back to the provider's default media type.
+    """
     # 体积先判：限额内的原生格式本来就不需要切分，ffprobe 只用来补时长，
     # 因此它对限额内的音频是尽力而为，而不是准入条件。
     single_request = _fits_single_request(path)
