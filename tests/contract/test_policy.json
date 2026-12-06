@@ -1,7 +1,21 @@
 {
-  "schema": "s6-test-policy/1",
+  "schema": "s6-test-policy/2",
+  "required_platforms": ["linux", "windows"],
+  "allowed_exclude_markers": ["live", "manual_paid"],
+  "legacy_marker_caps": {
+    "windows_only": {"max_cases": 3}
+  },
+  "excluded_test_dirs": {},
   "platforms": {
-    "linux": {"roots": ["tests"], "markexpr": "not live and not windows_only"},
-    "windows": {"roots": ["tests"], "markexpr": "not live"}
+    "linux": {
+      "roots": ["tests"],
+      "markexpr": "not live and not windows_only",
+      "max_runtime_skips": 0
+    },
+    "windows": {
+      "roots": ["tests"],
+      "markexpr": "not live",
+      "max_runtime_skips": 0
+    }
   }
 }

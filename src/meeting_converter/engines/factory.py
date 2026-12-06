@@ -68,7 +68,8 @@ def _create_auto(
         return _create_whisper(whisper_model, whisper_device, whisper_compute_type)
 
     primary = _create_mimo(config)
-    fallback_factory = lambda: _create_whisper(
-        whisper_model, whisper_device, whisper_compute_type
-    )
+
+    def fallback_factory():
+        return _create_whisper(whisper_model, whisper_device, whisper_compute_type)
+
     return FallbackEngine(primary, fallback_factory)

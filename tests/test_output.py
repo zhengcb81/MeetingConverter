@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from meeting_converter.engines.base import Segment
 from meeting_converter.pipeline.output import (
     OutputCountMismatchError,
     write_bilingual,
@@ -22,7 +23,6 @@ from meeting_converter.pipeline.output import (
     write_translated,
 )
 from meeting_converter.pipeline.pipeline import Paragraph
-from meeting_converter.engines.base import Segment
 
 ALL_WRITERS = [write_original, write_translated, write_bilingual]
 PAIRED_WRITERS = [write_translated, write_bilingual]
@@ -552,6 +552,7 @@ class TestCloseFailureCleanup:
 
 def test_company_catalog_sync_failure_keeps_previous_bytes(tmp_path, monkeypatch):
     import os
+
     from meeting_converter.cli import company_manager
 
     catalog = tmp_path / "companies.yaml"

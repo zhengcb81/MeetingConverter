@@ -19,7 +19,16 @@ class TranslationError(MeetingConverterError):
 
 
 class EngineError(MeetingConverterError):
-    """转写引擎相关错误（API 调用失败、格式不支持等）。"""
+    """转写引擎相关错误（API 调用失败、格式不支持等）。
+
+    归因字段是结构化事实：引擎在构造之后补上，类型在这里先声明。
+    """
+
+    attempts: int
+    error_type: str
+    http_status: Optional[int]
+    location: str
+    cause_types: List[str]
 
 
 class AudioProcessError(EngineError):

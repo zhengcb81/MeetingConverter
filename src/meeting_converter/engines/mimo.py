@@ -126,7 +126,7 @@ class MiMoEngine:
         )
 
     def _transcribe_chunked(
-        self, audio_path: str, fmt: str, language: Optional[str], duration: float
+        self, audio_path: str, fmt: Optional[str], language: Optional[str], duration: float
     ) -> str:
         chunks = split_by_silence(audio_path, total_duration=duration, output_format=fmt)
         try:
@@ -138,10 +138,10 @@ class MiMoEngine:
         finally:
             cleanup_chunks(chunks, source=Path(audio_path))
 
-    def _encode_audio(self, path, fmt: str) -> str:
+    def _encode_audio(self, path, fmt: Optional[str]) -> str:
         with open(path, "rb") as f:
             b64 = base64.b64encode(f.read()).decode("utf-8")
-        mime = MIME_MAP.get(fmt, "audio/mpeg")
+        mime = MIME_MAP.get(fmt or "", "audio/mpeg")
         return f"data:{mime};base64,{b64}"
 
     def _build_payload(self, audio_data_url: str, language: Optional[str]) -> dict:

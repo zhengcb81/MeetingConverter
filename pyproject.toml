@@ -12,7 +12,15 @@ requires-python = ">=3.8"
 dependencies = ["av", "faster-whisper>=0.10.0", "numpy", "PyYAML>=6.0"]
 
 [project.optional-dependencies]
-dev = ["pytest>=7.0", "pytest-cov>=4.0", "pytest-mock>=3.10", "setuptools>=61.0", "wheel"]
+dev = [
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+    "pytest-mock>=3.10",
+    "setuptools>=61.0",
+    "wheel",
+    "ruff==0.15.18",
+    "mypy==1.19.0",
+]
 
 [project.scripts]
 meeting-converter = "meeting_converter.cli.transcribe_cli:main"
@@ -32,6 +40,17 @@ target-version = "py38"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I"]
 ignore = ["E501"]  # line length handled by formatter
+
+[tool.mypy]
+files = ["src"]
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+no_implicit_optional = true
+# Third-party packages without type stubs are not this repository's code.
+[[tool.mypy.overrides]]
+module = ["yaml", "yaml.*", "faster_whisper", "faster_whisper.*"]
+ignore_missing_imports = true
 
 [tool.coverage.run]
 source = ["."]

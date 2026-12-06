@@ -1,0 +1,24 @@
+{
+  "card": "P3-R12",
+  "repo": "MeetingConverter",
+  "branch": "codex/p3-r12-mc-20261205",
+  "base_sha": "52e8a79e23bf551b1230ff7aad6986943fd78868",
+  "source_sha": "6886f67baaeffa70283073f1097051a16e544de8",
+  "spec_version": "2.0.0",
+  "spec_manifest_sha256": "84568690e8b5d966dd87a63127b642cabe58a31f9bcb45a2680b698a9cd032e4",
+  "metrics": {
+    "scanned_files": 52,
+    "internal_import_edges": 113,
+    "cycle_node_count": 0,
+    "cycle_edge_count": 0,
+    "baseline_slack": 0,
+    "at11_count": 0,
+    "at13_count": 0,
+    "at14_count": 0,
+    "mypy_files": 51,
+    "redaction_vectors": "32/32 + 4/4 benign + 32/32 idempotent + Cookie/Bearer/AWS closed + prose & bracket safe + 11 8K ReDoS max 24.13ms",
+    "rollover_scenarios": "R01-R05 (real feedback_owner rc=0/2) + Win32 0 visible console windows + transient lock filter"
+  },
+  "review_verdict": "ACCEPTED",
+  "review_receipt": "docs/plans/s6-p3-12-mc/review/p3-r12/review_receipt.json"
+}

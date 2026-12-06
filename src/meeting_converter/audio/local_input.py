@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..core.exceptions import AudioProcessError
 
+
 def run_local_media(command, path, output_args, *, format_name=None, timeout=None):
     """Run a decoder on the selected, seekable recording without exposing file URLs."""
     demuxer = format_name.split(",")[0] if format_name else None
@@ -23,20 +24,22 @@ def run_local_media(command, path, output_args, *, format_name=None, timeout=Non
     with Path(path).open("rb") as source:
         def run(input_args, *, cwd=None):
             remaining = max(0.0, deadline - time.monotonic()) if deadline is not None else None
-            return subprocess.run(
+            completed = subprocess.run(
                 [*command, *options, *input_args, *output_args],
                 stdin=source, capture_output=True, timeout=remaining, cwd=cwd,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
+            # The probe's own stderr is read here: nothing is captured and then
+            # dropped without a decision.
+            if completed.returncode and b"fd:: Protocol not found" in (completed.stderr or b""):
+                # Older FFmpeg versions can seek in a private cache over the same input.
+                source.seek(0)
+                with tempfile.TemporaryDirectory(prefix="meeting_avio_") as directory:
+                    return run(["-protocol_whitelist", "cache,pipe", "-read_ahead_limit", "-1",
+                                "-i", "cache:pipe:0"], cwd=directory)
+            return completed
 
-        result = run(["-protocol_whitelist", "fd", "-i", "fd:"])
-        if result.returncode and b"fd:: Protocol not found" in (result.stderr or b""):
-            # Older FFmpeg versions can seek in a private cache over the same input.
-            source.seek(0)
-            with tempfile.TemporaryDirectory(prefix="meeting_avio_") as directory:
-                return run(["-protocol_whitelist", "cache,pipe", "-read_ahead_limit", "-1",
-                            "-i", "cache:pipe:0"], cwd=directory)
-        return result
+        return run(["-protocol_whitelist", "fd", "-i", "fd:"])
 
 
 def _refuse_another_input(_url, _flags, _options):

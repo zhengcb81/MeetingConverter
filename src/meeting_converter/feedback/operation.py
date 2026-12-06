@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional
 
 from . import schema
-from .feedback_runtime import ADAPTER_VERSION, describe_error
+from .feedback_runtime import ADAPTER_VERSION, begin_call_identity, describe_error
 from .file_evidence import file_fingerprint, has_regular_file
 from .local_diagnostics import record_failure
 from .observation_projection import fallback_row, writer_rows
@@ -450,6 +450,8 @@ def begin_operation(
     旁路目的地不合法时同样返回空操作对象——旁路永远不能让主任务失败。
     翻译意图（请求与否、翻译器是否真的可用）由调用边界显式传入。
     """
+    # 本次调用先拿到自己的身份：库模式的并发调用因此互不共享。
+    begin_call_identity()
     try:
         recorder = recorder_from_env(environ) if session is None else session.recorder
     except Exception as exc:  # 防御：投影永远不成为业务失败的原因

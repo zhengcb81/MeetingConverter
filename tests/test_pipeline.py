@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
-from meeting_converter.pipeline.pipeline import Paragraph, merge_into_paragraphs, transcribe_one
 from meeting_converter.engines.base import Segment, TranscriptionResult
-
+from meeting_converter.pipeline.pipeline import Paragraph, merge_into_paragraphs, transcribe_one
 
 # ── Paragraph ─────────────────────────────────────────────────────
 
@@ -82,6 +80,7 @@ class TestMergeIntoParagraphs:
         result = merge_into_paragraphs(segments, max_chars=2000)
         # After the long segment, current.text is ~1500 chars
         # Adding "more text" would make it >1500 but <2000, so no split
+        assert len(result) == 1
         # But if we set max_chars=1000, it should split
         result2 = merge_into_paragraphs(segments, max_chars=1000)
         assert len(result2) >= 2

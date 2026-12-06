@@ -10,6 +10,7 @@ from pathlib import Path
 from ..feedback.action_store import SqliteActionStore
 from ..feedback.local_diagnostics import (
     DiagnosticArgumentParser,
+    bootstrap_runtime,
     diagnosed_command,
     record_event,
     record_failure,
@@ -26,6 +27,7 @@ from ..feedback.owner import (
 
 @diagnosed_command("feedback-owner")
 def main(argv=None):
+    bootstrap_runtime()
     parser = DiagnosticArgumentParser(description=__doc__)
     parser.add_argument("--db", required=True, type=Path)
     parser.add_argument("--sidecar", action="append", type=Path, default=[])
@@ -58,7 +60,7 @@ def main(argv=None):
         record_failure(args.action, error)
         response = encode_response({"state": "unknown", "error_type": type(error).__name__})
         exit_code = 2
-    print(response)
+    print(response)  # protocol-stdout: the owner command's machine response
     return exit_code
 
 

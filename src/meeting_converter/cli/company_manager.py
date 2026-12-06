@@ -15,9 +15,15 @@ company_manager.py - 公司知识库管理工具
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
-from ..feedback.local_diagnostics import DiagnosticArgumentParser, diagnosed_command, record_event
+from ..feedback.local_diagnostics import (
+    DiagnosticArgumentParser,
+    bootstrap_runtime,
+    diagnosed_command,
+    record_event,
+)
 from ..pipeline.company import (
     COMPANIES_FILE as COMPANIES_FILE,
 )
@@ -25,6 +31,13 @@ from ..pipeline.company import (
     load_company_catalog,
     save_company_catalog,
 )
+
+
+def _warn(message: str) -> None:
+    """Error notices belong on stderr: stdout carries the catalog report only."""
+    if sys.stderr is None:
+        return
+    print(message, file=sys.stderr)
 
 
 def load_companies() -> dict:
@@ -36,11 +49,11 @@ def save_companies(data: dict):
     print(f"已保存: {COMPANIES_FILE}")
 
 
-def cmd_list(args):
+def cmd_list(args) -> int:
     data = load_companies()
     if not data:
         print("知识库为空")
-        return
+        return 0
     print(f"{'公司名':<12} {'英文名':<25} {'代码':<12} {'行业':<20} {'纠正规则数'}")
     print("-" * 85)
     for name, info in data.items():
@@ -49,16 +62,17 @@ def cmd_list(args):
         sector = info.get("sector", "")
         corrs = len(info.get("corrections", {}))
         print(f"{name:<12} {en:<25} {ticker:<12} {sector:<20} {corrs}")
+    return 0
 
 
-def cmd_show(args):
+def cmd_show(args) -> int:
     data = load_companies()
     name = args.name
     if name not in data:
         record_event("company_catalog", "refused", reason="company_not_found")
-        print(f"未找到: {name}")
-        print(f"已知公司: {', '.join(data.keys())}")
-        return
+        _warn(f"未找到: {name}")
+        _warn(f"已知公司: {', '.join(data.keys())}")
+        return 1
     info = data[name]
     print(f"\n{'='*40}")
     print(f"公司: {name}")
@@ -70,14 +84,15 @@ def cmd_show(args):
                 print(f"  \"{wrong}\" → \"{right}\"")
         else:
             print(f"{k}: {v}")
+    return 0
 
 
-def cmd_add(args):
+def cmd_add(args) -> int:
     data = load_companies()
     if args.name in data:
         record_event("company_catalog", "refused", reason="company_already_exists")
-        print(f"公司已存在: {args.name}，用 update 修改")
-        return
+        _warn(f"公司已存在: {args.name}，用 update 修改")
+        return 1
     entry = {"en": args.en or "", "ticker": args.ticker or "", "sector": args.sector or ""}
     if args.aliases:
         entry["aliases"] = [a.strip() for a in args.aliases.split(",")]
@@ -90,14 +105,15 @@ def cmd_add(args):
     data[args.name] = entry
     save_companies(data)
     print(f"已添加: {args.name}")
+    return 0
 
 
-def cmd_update(args):
+def cmd_update(args) -> int:
     data = load_companies()
     if args.name not in data:
         record_event("company_catalog", "refused", reason="company_not_found")
-        print(f"未找到: {args.name}")
-        return
+        _warn(f"未找到: {args.name}")
+        return 1
     entry = data[args.name]
     if args.en:
         entry["en"] = args.en
@@ -114,6 +130,7 @@ def cmd_update(args):
     _set_research_context(entry, args)
     save_companies(data)
     print(f"已更新: {args.name}")
+    return 0
 
 
 def _set_research_context(entry, args) -> None:
@@ -125,12 +142,12 @@ def _set_research_context(entry, args) -> None:
         entry["sectors"] = [label.strip() for label in sectors.split(",") if label.strip()]
 
 
-def cmd_correct(args):
+def cmd_correct(args) -> int:
     data = load_companies()
     if args.name not in data:
         record_event("company_catalog", "refused", reason="company_not_found")
-        print(f"未找到: {args.name}")
-        return
+        _warn(f"未找到: {args.name}")
+        return 1
 
     entry = data[args.name]
     corrs = entry.setdefault("corrections", {})
@@ -142,7 +159,7 @@ def cmd_correct(args):
             print(f"\n{args.name} 纠正规则:")
             for wrong, right in corrs.items():
                 print(f"  \"{wrong}\" → \"{right}\"")
-        return
+        return 0
 
     if args.delete:
         if args.delete in corrs:
@@ -151,25 +168,28 @@ def cmd_correct(args):
             print(f"已删除: \"{args.delete}\"")
         else:
             record_event("company_catalog", "refused", reason="correction_not_found")
-            print(f"未找到规则: \"{args.delete}\"")
-        return
+            _warn(f"未找到规则: \"{args.delete}\"")
+            return 1
+        return 0
 
     if args.from_key and args.to:
         corrs[args.from_key] = args.to
         save_companies(data)
         print(f"已添加: \"{args.from_key}\" → \"{args.to}\"")
-    else:
-        record_event("company_catalog", "refused", reason="missing_correction")
-        print("需要 --from 和 --to 参数")
+        return 0
+
+    record_event("company_catalog", "refused", reason="missing_correction")
+    _warn("需要 --from 和 --to 参数")
+    return 1
 
 
-def cmd_import_corr(args):
+def cmd_import_corr(args) -> int:
     """从文件批量导入纠正规则，格式: wrong<tab>to 或 wrong|to"""
     data = load_companies()
     if args.name not in data:
         record_event("company_catalog", "refused", reason="company_not_found")
-        print(f"未找到: {args.name}")
-        return
+        _warn(f"未找到: {args.name}")
+        return 1
 
     corrs = data[args.name].setdefault("corrections", {})
     count = 0
@@ -189,10 +209,12 @@ def cmd_import_corr(args):
 
     save_companies(data)
     print(f"已导入 {count} 条纠正规则到 {args.name}")
+    return 0
 
 
 @diagnosed_command("company-manager")
-def main():
+def main() -> int:
+    bootstrap_runtime()
     parser = DiagnosticArgumentParser(description="公司知识库管理工具")
     sub = parser.add_subparsers(dest="command")
 
@@ -245,10 +267,10 @@ def main():
             "update": cmd_update, "correct": cmd_correct, "import-corr": cmd_import_corr}
 
     if args.command in cmds:
-        cmds[args.command](args)
-    else:
-        parser.print_help()
+        return cmds[args.command](args)
+    parser.print_help()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

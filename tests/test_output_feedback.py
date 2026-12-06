@@ -21,11 +21,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from meeting_converter.pipeline.pipeline import transcribe_one
+from meeting_converter.core.exceptions import TranslationError
+from meeting_converter.engines.base import Segment, TranscriptionResult
 from meeting_converter.pipeline.batch import run_batch
 from meeting_converter.pipeline.output import OutputCountMismatchError
-from meeting_converter.engines.base import Segment, TranscriptionResult
-from meeting_converter.core.exceptions import TranslationError
+from meeting_converter.pipeline.pipeline import transcribe_one
 
 REQUIRED_FIELDS = (
     "schema_version",
@@ -782,7 +782,10 @@ class TestSidecarIsOptional:
     def test_run_id_is_stable_without_the_host_supplied_identity(
         self, engine, tmp_path, monkeypatch
     ):
-        """宿主不给运行身份时，同一进程的一批文件属于同一个运行。"""
+        """宿主不给运行身份时，同一次命令调用里的一批文件共享同一运行身份，
+        独立库调用则各自获得独立的运行身份。"""
+        from meeting_converter.feedback.local_diagnostics import cli_diagnostics
+
         monkeypatch.delenv("RESEARCH_FEEDBACK_RUN_ID", raising=False)
         monkeypatch.delenv("RESEARCH_FEEDBACK_ATTEMPT_ID", raising=False)
         sidecar = tmp_path / "run.jsonl"
@@ -794,11 +797,25 @@ class TestSidecarIsOptional:
         second = tmp_path / "b.mp3"
         first.write_bytes(b"\x00" * 1024)
         second.write_bytes(b"\x00" * 1024)
-        transcribe_one(engine, first, out, translator_obj=None)
-        transcribe_one(engine, second, out, translator_obj=None)
+        with cli_diagnostics("transcribe"):
+            transcribe_one(engine, first, out, translator_obj=None)
+            transcribe_one(engine, second, out, translator_obj=None)
 
         runs = {r["run_id"] for r in read_rows(sidecar)}
         assert len(runs) == 1, runs
+
+        # 退出命令调用后，独立库调用不再沿用上次命令的身份。
+        independent = tmp_path / "independent.jsonl"
+        monkeypatch.setenv("RESEARCH_FEEDBACK_OUT", str(independent))
+        third = tmp_path / "c.mp3"
+        fourth = tmp_path / "d.mp3"
+        third.write_bytes(b"\x00" * 1024)
+        fourth.write_bytes(b"\x00" * 1024)
+        transcribe_one(engine, third, out, translator_obj=None)
+        transcribe_one(engine, fourth, out, translator_obj=None)
+        independent_runs = {r["run_id"] for r in read_rows(independent)}
+        assert len(independent_runs) == 2, independent_runs
+        assert independent_runs.isdisjoint(runs)
 
     def test_enabled_and_disabled_runs_agree_on_everything_business(
         self, engine, translator, tmp_path, monkeypatch, fixed_timer, caplog

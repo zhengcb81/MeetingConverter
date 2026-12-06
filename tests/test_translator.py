@@ -5,16 +5,14 @@ from __future__ import annotations
 import json
 from http.client import IncompleteRead
 from io import BytesIO
-from unittest.mock import MagicMock
 
 import pytest
 
+from meeting_converter.core.exceptions import ConfigError, TranslationError
 from meeting_converter.translation.translator import (
     TRANSLATION_FAILED_PLACEHOLDER,
     Translator,
-    apply_corrections,
 )
-from meeting_converter.core.exceptions import ConfigError, TranslationError
 
 
 @pytest.fixture

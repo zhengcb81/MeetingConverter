@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from contextlib import suppress
 from logging import Logger
+from typing import Optional
 from urllib.error import HTTPError
 
 from ..feedback.local_diagnostics import record_event, record_failure
@@ -15,7 +16,7 @@ class ProviderExchange:
         self.stage = stage
         self.attempt = attempt
         self.response_received = False
-        self.http_status = None
+        self.http_status: Optional[int] = None
         self._explicit_rejection = False
 
     @property

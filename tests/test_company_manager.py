@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import os
 import sys
-from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 import yaml
@@ -95,9 +92,10 @@ class TestCmdShow:
 
     def test_nonexistent_company(self, companies_file, capsys):
         args = type("Args", (), {"name": "不存在"})()
-        cm.cmd_show(args)
+        assert cm.cmd_show(args) == 1
         captured = capsys.readouterr()
-        assert "未找到" in captured.out
+        assert "未找到" in captured.err
+        assert not captured.out
 
 
 class TestCmdAdd:
@@ -113,13 +111,15 @@ class TestCmdAdd:
 
     def test_add_existing_skips(self, companies_file, sample_data, capsys):
         cm.save_companies(sample_data)
+        capsys.readouterr()
         args = type("Args", (), {
-            "name": "小米集团", "en": None, "ticker": None,
-            "sector": None, "aliases": None, "products": None, "notes": None,
+            "name": "小米集团", "en": None, "ticker": None, "sector": None,
+            "aliases": None, "products": None, "notes": None,
         })()
-        cm.cmd_add(args)
+        assert cm.cmd_add(args) == 1
         captured = capsys.readouterr()
-        assert "已存在" in captured.out
+        assert "已存在" in captured.err
+        assert not captured.out
 
 
 class TestCmdCorrect:
@@ -158,6 +158,19 @@ class TestCmdCorrect:
             "name": "不存在", "from_key": "A", "to": "B",
             "delete": None, "list": False,
         })()
-        cm.cmd_correct(args)
+        assert cm.cmd_correct(args) == 1
         captured = capsys.readouterr()
-        assert "未找到" in captured.out
+        assert "未找到" in captured.err
+        assert not captured.out
+
+    def test_missing_correction_arguments_fail(self, companies_file, sample_data, capsys):
+        cm.save_companies(sample_data)
+        capsys.readouterr()
+        args = type("Args", (), {
+            "name": "小米集团", "from_key": None, "to": None,
+            "delete": None, "list": False,
+        })()
+        assert cm.cmd_correct(args) == 1
+        captured = capsys.readouterr()
+        assert "--from" in captured.err
+        assert not captured.out

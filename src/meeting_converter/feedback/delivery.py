@@ -98,14 +98,15 @@ class DeliveringRecorder(FeedbackRecorder):
         try:
             path = feedback_io_path(path)
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
-            with tmp.open("w", encoding="utf-8", newline="\n") as handle:
+            staged = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+            tmp = staged
+            with staged.open("w", encoding="utf-8", newline="\n") as handle:
                 handle.write("".join(lines))
                 handle.flush()
                 os.fsync(handle.fileno())
             for attempt in range(4):
                 try:
-                    tmp.replace(path)
+                    staged.replace(path)
                     tmp = None
                     return True
                 except OSError:

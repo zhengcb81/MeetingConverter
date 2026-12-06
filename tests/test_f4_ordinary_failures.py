@@ -217,7 +217,8 @@ def test_native_diagnostics_keep_the_exit_when_log_directory_is_blocked(f4_root)
     (f4_root / "state" / "logs").write_bytes(b"test prevents local logging")
     result = run_child(f4_root, "no-input")
     assert result["exit"] == 1
-    assert "错误: 未找到音频文件" in result["stdout"].decode("utf-8")
+    assert "错误: 未找到音频文件" in result["stderr"].decode("utf-8")
+    assert result["stdout"] == b""
     assert b"diagnostic_log_unavailable" in result["stderr"]
     assert str(f4_root).encode("utf-8") not in result["stderr"]
     startup = startup_details(read_deliveries(f4_root, "default")[0])
@@ -471,7 +472,9 @@ class TestStartupFailures:
         (f4_root / "audio.wav").unlink()
         result = run_child(f4_root, "no-input")
         assert result["exit"] == 1
-        assert "未找到音频文件" in result["stdout"].decode("utf-8", "replace")
+        # 错误只走 stderr：stdout 保持干净的机器通道。
+        assert "未找到音频文件" in result["stderr"].decode("utf-8", "replace")
+        assert result["stdout"] == b""
 
         deliveries = read_deliveries(f4_root, "default")
         assert len(deliveries) == 1, "默认启动也要留下交付"
@@ -1051,35 +1054,36 @@ class TestDirectStartDelivery:
         stop = threading.Event()
         observations = f4_root / "state" / "observations"
 
-        def reader():
-            while not stop.is_set():
-                if not observations.exists():
-                    time.sleep(0.01)
-                    continue
-                files = sorted(
-                    p for p in observations.glob("feedback-*.jsonl")
-                    if not p.name.endswith(".details.jsonl")
-                )
-                if not files:
-                    time.sleep(0.01)
+        def _scan_once() -> None:
+            if not observations.exists():
+                return
+            files = sorted(
+                p for p in observations.glob("feedback-*.jsonl")
+                if not p.name.endswith(".details.jsonl")
+            )
+            if not files:
+                return
+            try:
+                text = files[0].read_text(encoding="utf-8")
+            except OSError:
+                # Windows 替换瞬间的 sharing violation：读方重试，不算部分文件。
+                return
+            for line in text.splitlines():
+                if not line.strip():
                     continue
                 try:
-                    text = files[0].read_text(encoding="utf-8")
-                except OSError:
-                    # Windows 替换瞬间的 sharing violation：读方重试，不算部分文件。
-                    time.sleep(0.005)
+                    row = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    errors.append(exc)
                     continue
-                for line in text.splitlines():
-                    if not line.strip():
-                        continue
-                    try:
-                        row = json.loads(line)
-                    except json.JSONDecodeError as exc:
-                        errors.append(exc)
-                        continue
-                    if isinstance(row, dict) and "check_id" in row:
-                        parsed.append(row)
+                if isinstance(row, dict) and "check_id" in row:
+                    parsed.append(row)
+
+        def reader():
+            while not stop.is_set():
+                _scan_once()
                 time.sleep(0.005)
+            _scan_once()
 
         worker = threading.Thread(target=reader)
         worker.start()

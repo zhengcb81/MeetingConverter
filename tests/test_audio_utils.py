@@ -12,10 +12,10 @@ import pytest
 
 import meeting_converter.audio.audio_utils as audio_utils
 from meeting_converter.audio.audio_utils import (
+    _choose_split_points,
+    _parse_silence_starts,
     detect_format,
     estimate_base64_size_mb,
-    _parse_silence_starts,
-    _choose_split_points,
     get_audio_duration,
     prepare_mimo_audio,
     split_by_silence,

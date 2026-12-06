@@ -10,7 +10,7 @@ import logging
 import re
 import time
 import urllib.request
-from typing import Any, Mapping, Union
+from typing import Any, Mapping, Optional, Union
 
 from ..core.config import Config, normalize_config
 from ..core.config import load_config as load_config
@@ -39,7 +39,7 @@ SYSTEM_PROMPT_TRANSLATE = """你是专业的财务翻译专家，精通中英文
 术语参考：revenue=营收, net profit=净利润, gross margin=毛利率, EBITDA=息税折旧摊销前利润, EPS=每股收益, YoY=同比, QoQ=环比, CapEx=资本开支, free cash flow=自由现金流, guidance=指引, dividend=股息, buyback=股票回购, R&D=研发, P/E=市盈率, market share=市场份额, ASP=平均售价, shipment=出货量, delivery=交付量, pre-order=预订"""
 
 
-def apply_corrections(text: str, corrections: dict = None) -> str:
+def apply_corrections(text: str, corrections: Optional[dict] = None) -> str:
     """应用公司知识库中的纠正规则（按长度降序，避免子串误替换）。
 
     英文 key 用 \\b 词边界；中文 key 用普通 replace。
@@ -78,7 +78,7 @@ class Translator:
         self.max_tokens = settings.translate_max_tokens
 
     def translate_paragraph(
-        self, text: str, company_context: str = "", corrections: dict = None
+        self, text: str, company_context: str = "", corrections: Optional[dict] = None
     ) -> str:
         if not text.strip():
             return ""
@@ -99,6 +99,7 @@ class Translator:
                 else:
                     exchange.record_failure(e, notice=(logger, f"  翻译失败: {type(e).__name__}"))
                     raise TranslationError(f"翻译失败（{attempt + 1}次尝试后）") from e
+        raise TranslationError(f"翻译失败（{max_attempts}次尝试后）")
 
     @staticmethod
     def _clean_output(text: str) -> str:
