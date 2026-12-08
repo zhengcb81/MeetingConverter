@@ -14,14 +14,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator, List, Optional, Tuple
 
-from ..core.config import DEFAULT_FFPROBE_TIMEOUT
+from ..core.config import DEFAULT_FFPROBE_TIMEOUT, DEFAULT_MIMO_MAX_BASE64_MB
 from ..core.exceptions import AudioProcessError, EngineError
 from .local_input import run_local_media
 
 logger = logging.getLogger(__name__)
 
 MIMO_SUPPORTED = {"wav", "mp3"}
-MAX_BASE64_MB = 4.0
+MAX_BASE64_MB = DEFAULT_MIMO_MAX_BASE64_MB
 
 
 def detect_format(path) -> Optional[str]:
@@ -39,7 +39,10 @@ class AudioProbe:
 
 @contextmanager
 def prepare_mimo_audio(
-    path: str, *, timeout: float
+    path: str,
+    *,
+    timeout: float = DEFAULT_FFPROBE_TIMEOUT,
+    max_base64_mb: float = MAX_BASE64_MB,
 ) -> Iterator[Tuple[str, Optional[str], float]]:
     """Yield a provider-compatible recording and duration, preserving the original.
 
@@ -48,7 +51,7 @@ def prepare_mimo_audio(
     """
     # 体积先判：限额内的原生格式本来就不需要切分，ffprobe 只用来补时长，
     # 因此它对限额内的音频是尽力而为，而不是准入条件。
-    single_request = _fits_single_request(path)
+    single_request = _fits_single_request(path, max_base64_mb=max_base64_mb)
     stage = "duration_probe" if detect_format(path) else "prepare_media"
     try:
         source = _probe_audio(path, timeout=timeout, stage=stage)
@@ -93,9 +96,9 @@ def estimate_base64_size_mb(path) -> float:
     return size * 4 / 3 / (1024 * 1024)
 
 
-def _fits_single_request(path) -> bool:
+def _fits_single_request(path, *, max_base64_mb: float = MAX_BASE64_MB) -> bool:
     """原生格式且体积在单次请求限额内：不必切分，也不必知道时长。"""
-    return detect_format(path) is not None and estimate_base64_size_mb(path) <= MAX_BASE64_MB
+    return detect_format(path) is not None and estimate_base64_size_mb(path) <= max_base64_mb
 
 
 def _probe_audio(path, *, timeout: float, stage: str) -> AudioProbe:

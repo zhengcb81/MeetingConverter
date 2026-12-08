@@ -241,6 +241,34 @@ class TestTranslateMaxTokens:
             Translator({**sample_config, "translate_max_tokens": 0})
 
 
+class TestTranslateTemperature:
+    """MC-04: 翻译采样温度来自配置，默认 0.3。"""
+
+    def test_default_temperature(self, translator, mocker):
+        captured = {}
+        mocker.patch(
+            "meeting_converter.translation.translator.urllib.request.urlopen",
+            side_effect=_capture_payload(captured),
+        )
+        assert translator.temperature == 0.3
+        assert translator.translate_paragraph("原文") == "译文"
+        assert captured["temperature"] == 0.3
+
+    def test_configured_temperature_is_sent_in_payload(self, sample_config, mocker):
+        translator = Translator({**sample_config, "translate_temperature": 0.1})
+        captured = {}
+        mocker.patch(
+            "meeting_converter.translation.translator.urllib.request.urlopen",
+            side_effect=_capture_payload(captured),
+        )
+        assert translator.translate_paragraph("原文") == "译文"
+        assert captured["temperature"] == 0.1
+
+    def test_invalid_temperature_is_rejected(self, sample_config):
+        with pytest.raises(ConfigError, match="translate_temperature"):
+            Translator({**sample_config, "translate_temperature": 2.5})
+
+
 class TestCleanOutputOnlyTrim:
     """P3.4: _clean_output 退化为 strip。"""
 

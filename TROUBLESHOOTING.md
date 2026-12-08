@@ -21,7 +21,7 @@
 **原因**: 音频文件过大，超出 token 限制
 **解决**:
 - MiMo 单次请求限制约 8192 tokens
-- 系统会自动切片，但如果单个切片仍过大，尝试减小 `audio_utils.py` 中的 `MAX_BASE64_MB` 值
+- 系统会自动切片，但如果单个切片仍过大，尝试减小 `config.json` 中的 `mimo_max_base64_mb` 值（默认 `4.0`）
 
 #### 404 Not Found
 ```

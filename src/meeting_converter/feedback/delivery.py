@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
+from ..core.atomic_io import atomic_write_text
 from .feedback_runtime import feedback_io_path
 from .observation_store import FeedbackRecorder, read_jsonl_rows
 from .schema import DELIVERY_SCHEMA, OWNER
@@ -91,38 +91,17 @@ class DeliveringRecorder(FeedbackRecorder):
     def _publish(self, path: Path, lines: List[str]) -> bool:
         """同目录临时文件、关闭写入、原子替换。
 
-        Windows 上并发读者持有的句柄可能让 ``os.replace`` 瞬时失败：少量
-        退避重试通常足以穿过；仍失败则返回 False，由调用方保留内容重试。
+        复用 ``core.atomic_io.atomic_write_text`` 完成刷盘与 Windows 瞬时
+        共享/锁冲突退避重试；仍失败则返回 False，由调用方保留内容重试。
         """
-        tmp: Optional[Path] = None
         try:
-            path = feedback_io_path(path)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            staged = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
-            tmp = staged
-            with staged.open("w", encoding="utf-8", newline="\n") as handle:
-                handle.write("".join(lines))
-                handle.flush()
-                os.fsync(handle.fileno())
-            for attempt in range(4):
-                try:
-                    staged.replace(path)
-                    tmp = None
-                    return True
-                except OSError:
-                    if attempt == 3:
-                        raise
-                    time.sleep(0.01)
-            return False
+            target = feedback_io_path(path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(target, "".join(lines))
+            return True
         except OSError as exc:
             self._note_failure(f"feedback_write_failed:{type(exc).__name__}", exc)
             return False
-        finally:
-            if tmp is not None:
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass
 
     def finalize_delivery(self) -> bool:
         """进程终局：有界补投观察与明细，两者都落盘后才原子写 ``.ready``。
@@ -164,8 +143,9 @@ class DeliveringRecorder(FeedbackRecorder):
     def _drain(self, path: Path) -> bool:
         """终局补投：有界循环直到发布成功或预算耗尽。
 
-        预算 ≈ 20×(4×10ms 重试 + 50ms 间隔)：并发读者短促持句柄时几乎必然
-        穿过；持续压力下耗尽预算则如实返回 False。
+        每次发布委托给 ``atomic_write_text``（含 Windows 瞬时共享/锁退避重试），
+        外层最多 20 次 × 50ms 间隔：并发读者短促持句柄时几乎必然穿过；持续
+        压力下耗尽预算则如实返回 False。
         """
         lines = self._published.get(path)
         if not lines:

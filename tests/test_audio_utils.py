@@ -303,3 +303,22 @@ class TestPrepareMimoAudio:
         with pytest.raises(AudioProcessError):
             with prepare_mimo_audio(str(source), timeout=5):
                 pass
+
+    def test_missing_ffprobe_respects_custom_max_base64_mb(self, mocker, tmp_path):
+        """MC-04: 自定义 max_base64_mb 限制同样约束缺 ffprobe 时的单请求判定。"""
+        source = tmp_path / "two_mb.mp3"
+        source.write_bytes(b"\x00" * (2 * 1024 * 1024))
+
+        def run(args, **kwargs):
+            raise FileNotFoundError("ffprobe")
+
+        mocker.patch("meeting_converter.audio.audio_utils.subprocess.run", side_effect=run)
+        # 2 MiB raw -> ~2.67 MiB base64: 默认 4.0 放行，自定义 2.0 必须阻断。
+        with prepare_mimo_audio(str(source), timeout=5, max_base64_mb=3.0) as (path, fmt, dur):
+            assert path == str(source)
+            assert fmt == "mp3"
+            assert dur == 0.0
+        with pytest.raises(AudioProcessError) as caught:
+            with prepare_mimo_audio(str(source), timeout=5, max_base64_mb=2.0):
+                pass
+        assert caught.value.reason == "unavailable"

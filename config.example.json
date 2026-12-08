@@ -9,12 +9,18 @@
     "_section_mimo": "=== MiMo ASR 配置 ===",
     "mimo_api_key": "YOUR_MIMO_API_KEY_HERE",
     "mimo_base_url": "https://token-plan-cn.xiaomimimo.com/v1/chat/completions",
+    "mimo_model": "mimo-v2.5-asr",
+    "mimo_timeout": 300,
+    "mimo_max_retries": 3,
+    "mimo_max_base64_mb": 4.0,
     "ffprobe_timeout": 30,
 
     "_section_whisper": "=== Whisper 本地转写配置 ===",
     "whisper_model": "small",
     "whisper_device": "cpu",
     "whisper_compute_type": "int8",
+    "whisper_beam_size": 5,
+    "whisper_vad_filter": true,
 
     "_section_transcription": "=== 转写配置 ===",
     "transcription_engine": "auto",
@@ -23,9 +29,9 @@
     "paragraph_max_chars": 2000,
 
     "_section_translation": "=== 翻译配置 ===",
-    "translate_batch_size": 5,
     "translate_max_retries": 3,
     "translate_api_timeout": 120,
     "translate_paragraph_delay": 0.3,
-    "translate_max_tokens": 8192
+    "translate_max_tokens": 8192,
+    "translate_temperature": 0.3
 }

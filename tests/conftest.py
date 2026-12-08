@@ -78,7 +78,6 @@ def sample_config():
         "language": None,
         "paragraph_merge_gap_sec": 2.0,
         "paragraph_max_chars": 2000,
-        "translate_batch_size": 5,
         "translate_max_retries": 3,
         "mimo_api_key": "test-mimo-key",
         "mimo_base_url": "https://api.xiaomimimo.com",
