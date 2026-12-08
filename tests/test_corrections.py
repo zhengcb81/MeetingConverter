@@ -91,14 +91,30 @@ class TestChineseReplacement:
 
     def test_deterministic_across_different_pythonhashseed_subprocesses(self, tmp_path):
         script = (
-            "import json, sys; "
-            "from meeting_converter.translation.translator import apply_corrections; "
-            "cases = ["
-            "  ('可灵AI与可灵大模型以及可灵发布 U7 和 SU7，保留\\x00CORR_0\\x00', "
-            "   {'可灵': '可灵AI', 'U7': 'SU7', '可灵大模型': '可灵AI大模型'}),"
-            "  ('小米和小米集团推出可灵产品', {'小米': '小米集团', '可灵': '可灵AI'}),"
-            "]; "
-            "print(json.dumps([apply_corrections(t, c) for t, c in cases], ensure_ascii=False))"
+            "import json\n"
+            "import meeting_converter.translation.translator as tr\n"
+            "direct_tokens = [\n"
+            "    tr._make_placeholder(0, '可灵AI', '可灵', '可灵AI'),\n"
+            "    tr._make_placeholder(0, '保留\\x00CORR_0\\x00', '可灵', '可灵AI'),\n"
+            "]\n"
+            "emitted_tokens = []\n"
+            "orig_make = tr._make_placeholder\n"
+            "def spy_make(idx, *avoid):\n"
+            "    tok = orig_make(idx, *avoid)\n"
+            "    emitted_tokens.append(tok)\n"
+            "    return tok\n"
+            "tr._make_placeholder = spy_make\n"
+            "cases = [\n"
+            "    ('可灵AI与可灵大模型以及可灵发布 U7 和 SU7，保留\\x00CORR_0\\x00',\n"
+            "     {'可灵': '可灵AI', 'U7': 'SU7', '可灵大模型': '可灵AI大模型'}),\n"
+            "    ('小米和小米集团推出可灵产品', {'小米': '小米集团', '可灵': '可灵AI'}),\n"
+            "]\n"
+            "results = [tr.apply_corrections(t, c) for t, c in cases]\n"
+            "print(json.dumps({\n"
+            "    'direct_tokens': direct_tokens,\n"
+            "    'emitted_tokens': emitted_tokens,\n"
+            "    'results': results,\n"
+            "}, ensure_ascii=False))\n"
         )
         outputs = []
         for seed in ("1", "42"):
@@ -117,7 +133,14 @@ class TestChineseReplacement:
             assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
             outputs.append(json.loads(proc.stdout.decode("utf-8")))
         assert outputs[0] == outputs[1]
-        assert outputs[0] == [
+        assert outputs[0]["direct_tokens"] == ["\x00CORR_0\x00", "\x00CORR_0_1\x00"]
+        assert outputs[0]["emitted_tokens"] == [
+            "\x00CORR_0_1\x00",
+            "\x00CORR_1\x00",
+            "\x00CORR_0\x00",
+            "\x00CORR_1\x00",
+        ]
+        assert outputs[0]["results"] == [
             "可灵AI与可灵AI大模型以及可灵AI发布 SU7 和 SU7，保留\x00CORR_0\x00",
             "小米集团和小米集团推出可灵AI产品",
         ]

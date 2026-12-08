@@ -714,6 +714,8 @@ class TestAtomicReplaceRetryPolicy:
         assert calls == 2
         assert sleeps == [0.01]
         assert target.read_bytes() == b'{"ok":true}\n'
+        assert recorder.write_failures == 0
+        assert recorder.diagnostics == []
 
         # 非瞬时 PermissionError 不应 sleep，且 _publish 返回 False 并记录诊断。
         sleeps.clear()
@@ -733,3 +735,5 @@ class TestAtomicReplaceRetryPolicy:
         assert calls == 1
         assert sleeps == []
         assert target.read_bytes() == b'{"ok":true}\n'
+        assert recorder.write_failures == 1
+        assert recorder.diagnostics == ["feedback_write_failed:PermissionError"]

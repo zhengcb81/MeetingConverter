@@ -62,6 +62,15 @@ class TestCreateEngineWhisper:
         with pytest.raises(ConfigError, match="whisper_vad_filter"):
             create_engine("whisper", config={"whisper_vad_filter": "yes"})
 
+    def test_invalid_whisper_config_fails_before_importing_faster_whisper(self, monkeypatch):
+        from meeting_converter.core.exceptions import ConfigError
+
+        monkeypatch.setitem(sys.modules, "faster_whisper", None)
+        with pytest.raises(ConfigError, match="whisper_beam_size"):
+            create_engine("whisper", config={"whisper_beam_size": 0})
+        with pytest.raises(ConfigError, match="whisper_vad_filter"):
+            create_engine("whisper", config={"whisper_vad_filter": "yes"})
+
 
 class TestCreateEngineMimo:
     def test_returns_mimo_engine(self, sample_config):

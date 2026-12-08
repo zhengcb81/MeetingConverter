@@ -60,9 +60,9 @@ def _create_mimo(config: Config):
 
 
 def _create_whisper(config: Config, model: str, device: str, compute_type: str):
+    config.validate_whisper()
     from faster_whisper import WhisperModel
 
-    config.validate_whisper()
     return WhisperEngine(
         WhisperModel(model, device=device, compute_type=compute_type),
         beam_size=config.whisper_beam_size,
