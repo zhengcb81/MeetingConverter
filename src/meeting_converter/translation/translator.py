@@ -39,6 +39,16 @@ SYSTEM_PROMPT_TRANSLATE = """你是专业的财务翻译专家，精通中英文
 术语参考：revenue=营收, net profit=净利润, gross margin=毛利率, EBITDA=息税折旧摊销前利润, EPS=每股收益, YoY=同比, QoQ=环比, CapEx=资本开支, free cash flow=自由现金流, guidance=指引, dividend=股息, buyback=股票回购, R&D=研发, P/E=市盈率, market share=市场份额, ASP=平均售价, shipment=出货量, delivery=交付量, pre-order=预订"""
 
 
+def _make_placeholder(idx: int, *avoid: str) -> str:
+    """生成确定性且不与输入/替换文本冲突的占位符。"""
+    suffix = 0
+    while True:
+        token = f"\x00CORR_{idx}\x00" if suffix == 0 else f"\x00CORR_{idx}_{suffix}\x00"
+        if all(token not in item for item in avoid):
+            return token
+        suffix += 1
+
+
 def apply_corrections(text: str, corrections: Optional[dict] = None) -> str:
     """应用公司知识库中的纠正规则（按长度降序，避免子串误替换）。
 
@@ -49,12 +59,17 @@ def apply_corrections(text: str, corrections: Optional[dict] = None) -> str:
     if not corrections or not text:
         return text
     sorted_corrs = sorted(corrections.items(), key=lambda x: len(x[0]), reverse=True)
-    for wrong, right in sorted_corrs:
+    for idx, (wrong, right) in enumerate(sorted_corrs):
+        if not wrong:
+            continue
         if any("\u4e00" <= c <= "\u9fff" for c in wrong):
-            placeholder = f"\x00CORR{abs(hash(right)) % 100000}\x00"
-            protected = text.replace(right, placeholder)
-            protected = protected.replace(wrong, right)
-            text = protected.replace(placeholder, right)
+            if right:
+                placeholder = _make_placeholder(idx, text, wrong, right)
+                protected = text.replace(right, placeholder)
+                protected = protected.replace(wrong, right)
+                text = protected.replace(placeholder, right)
+            else:
+                text = text.replace(wrong, right)
         else:
             pattern = r"\b" + re.escape(wrong) + r"\b"
             text = re.sub(pattern, right, text)
@@ -76,6 +91,7 @@ class Translator:
         self.api_timeout = settings.translate_api_timeout
         self.paragraph_delay = settings.translate_paragraph_delay
         self.max_tokens = settings.translate_max_tokens
+        self.temperature = settings.translate_temperature
 
     def translate_paragraph(
         self, text: str, company_context: str = "", corrections: Optional[dict] = None
@@ -146,7 +162,7 @@ class Translator:
                 {"role": "system", "content": SYSTEM_PROMPT_TRANSLATE},
                 {"role": "user", "content": user_content},
             ],
-            "temperature": 0.3,
+            "temperature": self.temperature,
             "max_tokens": self.max_tokens,
         }
         data = json.dumps(payload).encode("utf-8")

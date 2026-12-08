@@ -567,3 +567,169 @@ def test_company_catalog_sync_failure_keeps_previous_bytes(tmp_path, monkeypatch
     with pytest.raises(OSError, match="simulated sync failure"):
         company_manager.save_companies({"updated": {"ticker": "EXAMPLE"}})
     assert {file.name: file.read_bytes() for file in tmp_path.iterdir()} == {"companies.yaml": old}
+
+
+def _make_permission_error(message: str, *, winerror: int | None) -> PermissionError:
+    err = PermissionError(message)
+    if winerror is not None:
+        setattr(err, "winerror", winerror)
+    return err
+
+
+class TestAtomicReplaceRetryPolicy:
+    """MC-03: 仅对 Windows 瞬时共享/锁错误 (WinError 5/32/33) 做有界指数退避重试。"""
+
+    @pytest.mark.parametrize("winerror", [5, 32, 33])
+    def test_windows_transient_winerrors_retry_and_succeed(self, tmp_path, monkeypatch, winerror):
+        import os
+        from types import SimpleNamespace
+
+        from meeting_converter.core import atomic_io
+
+        target = tmp_path / "out.txt"
+        target.write_text("old", encoding="utf-8")
+        real_replace = os.replace
+        calls = 0
+        sleeps = []
+
+        def flaky_replace(src, dst):
+            nonlocal calls
+            calls += 1
+            if calls < 3:
+                raise _make_permission_error("transient lock", winerror=winerror)
+            real_replace(src, dst)
+
+        monkeypatch.setattr(
+            atomic_io,
+            "os",
+            SimpleNamespace(name="nt", replace=flaky_replace, fsync=os.fsync, close=os.close),
+        )
+        monkeypatch.setattr(atomic_io.time, "sleep", sleeps.append)
+
+        atomic_io.atomic_write_text(target, "updated")
+        assert target.read_text(encoding="utf-8") == "updated"
+        assert calls == 3
+        assert sleeps == [0.01, 0.02]
+
+    def test_windows_transient_retry_exhaustion_cleans_tmp_and_preserves_target(
+        self, tmp_path, monkeypatch
+    ):
+        import os
+        from types import SimpleNamespace
+
+        from meeting_converter.core import atomic_io
+
+        target = tmp_path / "out.txt"
+        target.write_text("original", encoding="utf-8")
+        sleeps = []
+
+        def always_locked(src, dst):
+            raise _make_permission_error("still locked", winerror=32)
+
+        monkeypatch.setattr(
+            atomic_io,
+            "os",
+            SimpleNamespace(name="nt", replace=always_locked, fsync=os.fsync, close=os.close),
+        )
+        monkeypatch.setattr(atomic_io.time, "sleep", sleeps.append)
+
+        with pytest.raises(PermissionError, match="still locked"):
+            atomic_io.atomic_write_text(target, "replacement")
+
+        assert sleeps == [0.01, 0.02, 0.04]
+        assert target.read_text(encoding="utf-8") == "original"
+
+    @pytest.mark.parametrize(
+        ("os_name", "winerror"),
+        [
+            ("nt", None),
+            ("nt", 1314),
+            ("posix", None),
+            ("posix", 32),
+        ],
+    )
+    def test_non_retryable_permission_error_fails_immediately_without_sleeping(
+        self, tmp_path, monkeypatch, os_name, winerror
+    ):
+        import os
+        from types import SimpleNamespace
+
+        from meeting_converter.core import atomic_io
+
+        target = tmp_path / "out.txt"
+        target.write_text("original", encoding="utf-8")
+        calls = 0
+        sleeps = []
+
+        def denied_replace(src, dst):
+            nonlocal calls
+            calls += 1
+            raise _make_permission_error("acl denied", winerror=winerror)
+
+        monkeypatch.setattr(
+            atomic_io,
+            "os",
+            SimpleNamespace(name=os_name, replace=denied_replace, fsync=os.fsync, close=os.close),
+        )
+        monkeypatch.setattr(atomic_io.time, "sleep", sleeps.append)
+
+        with pytest.raises(PermissionError, match="acl denied"):
+            atomic_io.atomic_write_text(target, "replacement")
+
+        assert calls == 1
+        assert sleeps == []
+        assert target.read_text(encoding="utf-8") == "original"
+
+    def test_delivery_publish_reuses_atomic_io_retry_and_immediate_fail(
+        self, tmp_path, monkeypatch
+    ):
+        import os
+        from types import SimpleNamespace
+
+        from meeting_converter.core import atomic_io
+        from meeting_converter.feedback.delivery import DeliveringRecorder
+
+        delivery_dir = tmp_path / "delivery"
+        recorder = DeliveringRecorder(delivery_dir, run_id="r1", attempt_id="a1")
+        target = delivery_dir / "feedback-test.jsonl"
+        real_replace = os.replace
+        calls = 0
+        sleeps = []
+
+        def transient_then_ok(src, dst):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise _make_permission_error("reader holds handle", winerror=32)
+            real_replace(src, dst)
+
+        monkeypatch.setattr(
+            atomic_io,
+            "os",
+            SimpleNamespace(name="nt", replace=transient_then_ok, fsync=os.fsync, close=os.close),
+        )
+        monkeypatch.setattr(atomic_io.time, "sleep", sleeps.append)
+
+        assert recorder._publish(target, ['{"ok":true}\n']) is True
+        assert calls == 2
+        assert sleeps == [0.01]
+        assert target.read_bytes() == b'{"ok":true}\n'
+
+        # 非瞬时 PermissionError 不应 sleep，且 _publish 返回 False 并记录诊断。
+        sleeps.clear()
+        calls = 0
+
+        def acl_denied(src, dst):
+            nonlocal calls
+            calls += 1
+            raise _make_permission_error("real acl failure", winerror=None)
+
+        monkeypatch.setattr(
+            atomic_io,
+            "os",
+            SimpleNamespace(name="nt", replace=acl_denied, fsync=os.fsync, close=os.close),
+        )
+        assert recorder._publish(target, ['{"ok":false}\n']) is False
+        assert calls == 1
+        assert sleeps == []
+        assert target.read_bytes() == b'{"ok":true}\n'

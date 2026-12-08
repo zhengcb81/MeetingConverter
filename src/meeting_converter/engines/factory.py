@@ -27,15 +27,15 @@ def create_engine(
 
     参数:
         engine_choice: "auto"（默认）/"mimo"/"whisper"。
-        config: 运行配置或原配置字典（读取 MiMo 选项）。
+        config: 运行配置或原配置字典（读取引擎选项）。
         whisper_model/device/compute_type: Whisper 模型参数。
     """
-    if engine_choice == "whisper":
-        return _create_whisper(whisper_model, whisper_device, whisper_compute_type)
-    if engine_choice not in ("mimo", "auto"):
+    if engine_choice not in ("auto", "mimo", "whisper"):
         raise ValueError(f"未知引擎: {engine_choice}（可选 auto/mimo/whisper）")
 
     settings = normalize_config(config)
+    if engine_choice == "whisper":
+        return _create_whisper(settings, whisper_model, whisper_device, whisper_compute_type)
     if engine_choice == "mimo":
         return _create_mimo(settings)
     return _create_auto(settings, whisper_model, whisper_device, whisper_compute_type)
@@ -48,15 +48,26 @@ def _create_mimo(config: Config):
         raise ValueError("MiMo API key 未配置（config.mimo_api_key）")
     config.validate_mimo()
     return MiMoEngine(
-        api_key=api_key, base_url=config.mimo_base_url, ffprobe_timeout=config.ffprobe_timeout,
+        api_key=api_key,
+        base_url=config.mimo_base_url,
+        model=config.mimo_model,
         max_chars=config.paragraph_max_chars,
+        ffprobe_timeout=config.ffprobe_timeout,
+        timeout=config.mimo_timeout,
+        max_retries=config.mimo_max_retries,
+        max_base64_mb=config.mimo_max_base64_mb,
     )
 
 
-def _create_whisper(model: str, device: str, compute_type: str):
+def _create_whisper(config: Config, model: str, device: str, compute_type: str):
     from faster_whisper import WhisperModel
 
-    return WhisperEngine(WhisperModel(model, device=device, compute_type=compute_type))
+    config.validate_whisper()
+    return WhisperEngine(
+        WhisperModel(model, device=device, compute_type=compute_type),
+        beam_size=config.whisper_beam_size,
+        vad_filter=config.whisper_vad_filter,
+    )
 
 
 def _create_auto(
@@ -65,11 +76,11 @@ def _create_auto(
 
     mimo_key = config.mimo_api_key
     if not mimo_key or mimo_key == "YOUR_API_KEY_HERE":
-        return _create_whisper(whisper_model, whisper_device, whisper_compute_type)
+        return _create_whisper(config, whisper_model, whisper_device, whisper_compute_type)
 
     primary = _create_mimo(config)
 
     def fallback_factory():
-        return _create_whisper(whisper_model, whisper_device, whisper_compute_type)
+        return _create_whisper(config, whisper_model, whisper_device, whisper_compute_type)
 
     return FallbackEngine(primary, fallback_factory)

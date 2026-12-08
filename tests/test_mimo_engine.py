@@ -291,3 +291,66 @@ class TestTranscribe:
         mocker.patch.object(eng, "_call_api", return_value="转写结果。")
         assert eng.transcribe(str(audio)).segments[0].text == "转写结果。"
         assert audio.read_bytes() == b"synthetic source"
+
+
+class TestMiMoPromotedConfigOptions:
+    """MC-04: MiMoEngine 读取 model / timeout / max_retries / max_base64_mb 配置。"""
+
+    def test_custom_model_and_timeout_sent_in_request(self, mocker):
+        eng = MiMoEngine(
+            api_key="synthetic-key",
+            model="mimo-v3-asr",
+            timeout=45,
+        )
+        captured = {}
+
+        def fake_urlopen(req, timeout):
+            captured["timeout"] = timeout
+            captured["payload"] = json.loads(req.data.decode("utf-8"))
+            resp = MagicMock()
+            resp.read.return_value = json.dumps(
+                {"choices": [{"message": {"content": "ok"}}]}
+            ).encode("utf-8")
+            ctx = MagicMock()
+            ctx.__enter__ = MagicMock(return_value=resp)
+            ctx.__exit__ = MagicMock(return_value=False)
+            return ctx
+
+        mocker.patch("meeting_converter.engines.mimo.urllib.request.urlopen", side_effect=fake_urlopen)
+        assert eng._call_api("data:audio/wav;base64,abc", "zh") == "ok"
+        assert captured["timeout"] == 45
+        assert captured["payload"]["model"] == "mimo-v3-asr"
+
+    @pytest.mark.parametrize(("max_retries", "expected_calls"), [(0, 1), (2, 2)])
+    def test_custom_max_retries_controls_attempt_count(self, mocker, max_retries, expected_calls):
+        eng = MiMoEngine(api_key="synthetic-key", max_retries=max_retries)
+        opener = mocker.patch(
+            "meeting_converter.engines.mimo.urllib.request.urlopen",
+            side_effect=TimeoutError("synthetic timeout"),
+        )
+        sleep = mocker.patch("meeting_converter.engines.mimo.time.sleep")
+        with pytest.raises(EngineError) as caught:
+            eng._call_api("data:audio/wav;base64,abc", "zh")
+        assert opener.call_count == expected_calls
+        assert caught.value.attempts == expected_calls
+        assert sleep.call_count == expected_calls - 1
+
+    def test_custom_max_base64_mb_triggers_chunking_with_configured_limit(self, mocker, tmp_path):
+        audio = tmp_path / "medium.mp3"
+        audio.write_bytes(b"\x00" * 1024)
+        eng = MiMoEngine(api_key="synthetic-key", max_base64_mb=1.5)
+        mocker.patch("meeting_converter.engines.mimo.estimate_base64_size_mb", return_value=2.0)
+        splitter = mocker.patch(
+            "meeting_converter.engines.mimo.split_by_silence",
+            return_value=[(audio, 0.0, 10.0)],
+        )
+        mocker.patch(
+            "meeting_converter.audio.audio_utils._probe_audio",
+            return_value=AudioProbe("mp3", 10.0, "mp3"),
+        )
+        mocker.patch.object(eng, "_call_api", return_value="分段结果。")
+        result = eng.transcribe(str(audio))
+        assert result.segments[0].text == "分段结果。"
+        splitter.assert_called_once_with(
+            str(audio), max_size_mb=1.5, total_duration=10.0, output_format="mp3"
+        )

@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
+import json
+import sys
+from pathlib import Path
+
+from subprocess_support import fixture_environment, run_child
+
 from meeting_converter.translation.translator import apply_corrections
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 class TestApplyCorrectionsBasic:
@@ -62,6 +70,57 @@ class TestChineseReplacement:
     def test_chinese_mixed_with_english(self):
         result = apply_corrections("Q3营收同比增长30%", {"营收": "revenue"})
         assert "Q3revenue同比增长30%" == result
+
+    def test_chinese_overlapping_and_chained_corrections(self):
+        text = "可灵AI与可灵同时出现，小米集团和小米一起讨论小鹏汽车与小鹏"
+        corrections = {
+            "可灵": "可灵AI",
+            "小米": "小米集团",
+            "小鹏": "小鹏汽车",
+        }
+        result = apply_corrections(text, corrections)
+        assert result == "可灵AI与可灵AI同时出现，小米集团和小米集团一起讨论小鹏汽车与小鹏汽车"
+        assert "可灵AIAI" not in result
+        assert "小米集团集团" not in result
+
+    def test_preexisting_placeholder_token_is_not_corrupted(self):
+        literal = "\x00CORR_0\x00"
+        text = f"保留{literal}，可灵AI和可灵"
+        result = apply_corrections(text, {"可灵": "可灵AI"})
+        assert result == f"保留{literal}，可灵AI和可灵AI"
+
+    def test_deterministic_across_different_pythonhashseed_subprocesses(self, tmp_path):
+        script = (
+            "import json, sys; "
+            "from meeting_converter.translation.translator import apply_corrections; "
+            "cases = ["
+            "  ('可灵AI与可灵大模型以及可灵发布 U7 和 SU7，保留\\x00CORR_0\\x00', "
+            "   {'可灵': '可灵AI', 'U7': 'SU7', '可灵大模型': '可灵AI大模型'}),"
+            "  ('小米和小米集团推出可灵产品', {'小米': '小米集团', '可灵': '可灵AI'}),"
+            "]; "
+            "print(json.dumps([apply_corrections(t, c) for t, c in cases], ensure_ascii=False))"
+        )
+        outputs = []
+        for seed in ("1", "42"):
+            env = {
+                **fixture_environment(),
+                "PYTHONPATH": str(REPO / "src"),
+                "PYTHONHASHSEED": seed,
+            }
+            proc = run_child(
+                [sys.executable, "-B", "-c", script],
+                cwd=tmp_path,
+                env=env,
+                capture_output=True,
+                timeout=15,
+            )
+            assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+            outputs.append(json.loads(proc.stdout.decode("utf-8")))
+        assert outputs[0] == outputs[1]
+        assert outputs[0] == [
+            "可灵AI与可灵AI大模型以及可灵AI发布 SU7 和 SU7，保留\x00CORR_0\x00",
+            "小米集团和小米集团推出可灵AI产品",
+        ]
 
 
 class TestCleanOutputSimplified:

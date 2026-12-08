@@ -15,13 +15,18 @@ from pathlib import Path
 from typing import List, Optional
 
 from ..audio.audio_utils import (
-    MAX_BASE64_MB,
     cleanup_chunks,
     estimate_base64_size_mb,
     prepare_mimo_audio,
     split_by_silence,
 )
-from ..core.config import DEFAULT_FFPROBE_TIMEOUT
+from ..core.config import (
+    DEFAULT_FFPROBE_TIMEOUT,
+    DEFAULT_MIMO_MAX_BASE64_MB,
+    DEFAULT_MIMO_MAX_RETRIES,
+    DEFAULT_MIMO_TIMEOUT,
+)
+from ..core.config import DEFAULT_MIMO_MODEL as MIMO_MODEL
 from ..core.config import DEFAULT_MIMO_URL as MIMO_API_URL
 from ..core.error_attribution import raw_cause_types
 from ..core.exceptions import MAX_CAUSE_TYPES, EngineError
@@ -31,7 +36,6 @@ from ..translation.text_merger import merge_text_into_paragraphs
 
 logger = logging.getLogger(__name__)
 
-MIMO_MODEL = "mimo-v2.5-asr"
 MIME_MAP = {"wav": "audio/wav", "mp3": "audio/mpeg"}
 
 
@@ -92,6 +96,9 @@ class MiMoEngine:
         max_chars: int = 2000,
         *,
         ffprobe_timeout: float = DEFAULT_FFPROBE_TIMEOUT,
+        timeout: float = DEFAULT_MIMO_TIMEOUT,
+        max_retries: int = DEFAULT_MIMO_MAX_RETRIES,
+        max_base64_mb: float = DEFAULT_MIMO_MAX_BASE64_MB,
     ):
         if not api_key:
             raise ValueError("MiMo API key 未配置")
@@ -100,6 +107,9 @@ class MiMoEngine:
         self._model = model
         self._max_chars = max_chars
         self._ffprobe_timeout = ffprobe_timeout
+        self._timeout = timeout
+        self._max_retries = max_retries
+        self._max_base64_mb = max_base64_mb
 
     def transcribe(
         self,
@@ -107,9 +117,13 @@ class MiMoEngine:
         language: Optional[str] = None,
         initial_prompt: Optional[str] = None,
     ) -> TranscriptionResult:
-        with prepare_mimo_audio(audio_path, timeout=self._ffprobe_timeout) as (prepared_path, fmt, duration):
+        with prepare_mimo_audio(
+            audio_path,
+            timeout=self._ffprobe_timeout,
+            max_base64_mb=self._max_base64_mb,
+        ) as (prepared_path, fmt, duration):
             size_mb = estimate_base64_size_mb(prepared_path)
-            if size_mb > MAX_BASE64_MB:
+            if size_mb > self._max_base64_mb:
                 text = self._transcribe_chunked(prepared_path, fmt, language, duration)
             else:
                 audio_data = self._encode_audio(prepared_path, fmt)
@@ -128,7 +142,12 @@ class MiMoEngine:
     def _transcribe_chunked(
         self, audio_path: str, fmt: Optional[str], language: Optional[str], duration: float
     ) -> str:
-        chunks = split_by_silence(audio_path, total_duration=duration, output_format=fmt)
+        chunks = split_by_silence(
+            audio_path,
+            max_size_mb=self._max_base64_mb,
+            total_duration=duration,
+            output_format=fmt,
+        )
         try:
             parts = []
             for chunk_path, _start, _end in chunks:
@@ -163,9 +182,9 @@ class MiMoEngine:
         }
 
     def _call_api(self, audio_data_url: str, language: Optional[str]) -> str:
-        max_retries = 3
+        max_attempts = max(1, self._max_retries)
         failure = None
-        for attempt in range(max_retries):
+        for attempt in range(max_attempts):
             exchange = ProviderExchange("mimo_request", attempt + 1)
             try:
                 payload = self._build_payload(audio_data_url, language)
@@ -179,17 +198,17 @@ class MiMoEngine:
                     },
                     method="POST",
                 )
-                result = exchange.read_json(urllib.request.urlopen, req, timeout=300)
+                result = exchange.read_json(urllib.request.urlopen, req, timeout=self._timeout)
                 return result["choices"][0]["message"]["content"].strip()
             except Exception as e:
                 # 只投影可公开的字段：供应商正文、请求原文和凭据留在
                 # transport 边界内，不进入重试日志、失败消息或 traceback。
                 diagnostic = _diagnostic_fields(
-                    e, f"attempt={attempt + 1}/{max_retries}", exchange.http_status
+                    e, f"attempt={attempt + 1}/{max_attempts}", exchange.http_status
                 )
-                if exchange.may_retry and attempt < max_retries - 1:
+                if exchange.may_retry and attempt < max_attempts - 1:
                     wait = 2 ** (attempt + 1)
-                    message = f"MiMo API 重试 {attempt + 1}/{max_retries} ({wait}s): {diagnostic}"
+                    message = f"MiMo API 重试 {attempt + 1}/{max_attempts} ({wait}s): {diagnostic}"
                     exchange.record_failure(e, notice=(logger, message))
                     time.sleep(wait)
                 else:

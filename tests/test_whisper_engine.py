@@ -78,6 +78,14 @@ class TestWhisperEngineTranscribe:
         assert kwargs["vad_filter"] is True
         assert kwargs["vad_parameters"] == {"min_silence_duration_ms": 500}
 
+    def test_custom_beam_size_and_vad_filter_disabled(self, mock_whisper_model, media):
+        engine = WhisperEngine(mock_whisper_model, beam_size=3, vad_filter=False)
+        engine.transcribe(media)
+        _, kwargs = mock_whisper_model.transcribe.call_args
+        assert kwargs["beam_size"] == 3
+        assert kwargs["vad_filter"] is False
+        assert "vad_parameters" not in kwargs
+
     def test_selected_bytes_are_decoded_without_using_filename_suffix(self, mock_whisper_model, media):
         engine = WhisperEngine(mock_whisper_model)
         before = media.read_bytes()

@@ -15,17 +15,29 @@ class WrittenOutput(NamedTuple):
     size: int
 
 
+_WINDOWS_TRANSIENT_WINERRORS = (5, 32, 33)
+_REPLACE_MAX_ATTEMPTS = 4
+_REPLACE_BASE_DELAY_SEC = 0.01
+_REPLACE_MAX_DELAY_SEC = 0.1
+
+
+def _is_transient_windows_replace_error(exc: OSError) -> bool:
+    """Return True only for Windows transient sharing/lock replace errors."""
+    return os.name == "nt" and getattr(exc, "winerror", None) in _WINDOWS_TRANSIENT_WINERRORS
+
+
 def _replace_file(source: Path, destination: Path) -> None:
-    """Retry transient Windows sharing violations after the new file is synced."""
-    attempts = 3 if os.name == "nt" else 1
+    """Retry transient Windows sharing/lock errors after the new file is synced."""
+    attempts = _REPLACE_MAX_ATTEMPTS if os.name == "nt" else 1
     for index in range(attempts):
         try:
             os.replace(source, destination)
             return
-        except PermissionError:
-            if index == attempts - 1:
+        except OSError as exc:
+            if index == attempts - 1 or not _is_transient_windows_replace_error(exc):
                 raise
-            time.sleep(0.025)
+            delay = min(_REPLACE_BASE_DELAY_SEC * (2**index), _REPLACE_MAX_DELAY_SEC)
+            time.sleep(delay)
 
 
 def atomic_write_text(path: Path, content: str, *, receipt: bool = False) -> Optional[WrittenOutput]:
