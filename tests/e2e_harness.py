@@ -488,6 +488,41 @@ if os.path.basename(sys.executable).lower() in ("ffprobe", "ffprobe.exe"):
 """
 
 
+_PROBE_POSIX_BODY = """import os, sys, time
+
+pid_file = os.environ.get("MC_E2E_PROBE_PID_FILE")
+if pid_file:
+    try:
+        with open(pid_file, "a", encoding="utf-8") as handle:
+            handle.write(f"{os.getpid()}\\n")
+            handle.flush()
+    except OSError:
+        pass
+mode = os.environ.get("MC_E2E_PROBE_MODE", "answer")
+try:
+    sys.stdin.buffer.read()
+except Exception:
+    pass
+if mode == "hang":
+    while True:
+        time.sleep(0.2)
+if mode == "exit":
+    sys.stderr.write("stub probe cannot inspect the recording\\n")
+    sys.stderr.flush()
+    os._exit(1)
+if mode == "malformed":
+    sys.stdout.write('{"format": {"format_name": ')
+    sys.stdout.flush()
+    os._exit(0)
+sys.stdout.write(
+    '{"streams": [{"index": 0, "codec_name": "pcm_s16le"}],'
+    ' "format": {"format_name": "wav", "duration": "1.000000"}}'
+)
+sys.stdout.flush()
+os._exit(0)
+"""
+
+
 class ProbeStub:
     """A controllable stand-in for the native probe, resolved through PATH.
 
@@ -522,29 +557,28 @@ class ProbeStub:
 
     @property
     def env_extras(self) -> Dict[str, str]:
-        extra = {
+        return {
             "MC_E2E_PROBE_MODE": self.mode,
             "MC_E2E_PROBE_PID_FILE": str(self.pid_file),
         }
-        if os.name != "nt":
-            extra["PYTHONHOME"] = str(Path(sys.executable).resolve().parent.parent)
-        return extra
 
     def _build(self) -> None:
         self.directory.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(sys.executable, self.directory / self.name)
         if os.name != "nt":
-            (self.directory / self.name).chmod(0o755)
+            target = self.directory / self.name
+            target.write_text(f"#!{sys.executable}\n{_PROBE_POSIX_BODY}", encoding="utf-8")
+            target.chmod(0o755)
+            return
+        shutil.copy2(sys.executable, self.directory / self.name)
         (self.directory / "sitecustomize.py").write_text(
             _PROBE_SITECUSTOMIZE, encoding="utf-8"
         )
-        if os.name == "nt":
-            # A copied interpreter finds its standard library through the
-            # ._pth file: the prefix first, then this directory, so the
-            # stub script above is importable at startup.
-            prefix = Path(sys.executable).resolve().parent
-            pth = self.directory / f"python{sys.version_info[0]}{sys.version_info[1]}._pth"
-            pth.write_text(f"{prefix}\n{self.directory}\nimport site\n", encoding="utf-8")
+        # A copied interpreter finds its standard library through the
+        # ._pth file: the prefix first, then this directory, so the
+        # stub script above is importable at startup.
+        prefix = Path(sys.executable).resolve().parent
+        pth = self.directory / f"python{sys.version_info[0]}{sys.version_info[1]}._pth"
+        pth.write_text(f"{prefix}\n{self.directory}\nimport site\n", encoding="utf-8")
 
     def __enter__(self) -> "ProbeStub":
         self._build()
