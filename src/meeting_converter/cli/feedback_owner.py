@@ -27,7 +27,13 @@ from ..feedback.owner import (
 
 @diagnosed_command("feedback-owner")
 def main(argv=None):
-    bootstrap_runtime()
+    try:
+        bootstrap_runtime()
+    except Exception as error:
+        record_failure("initialize", error)
+        response = encode_response({"state": "unknown", "error_type": type(error).__name__})
+        print(response)  # protocol-stdout: the owner command's machine response
+        return 2
     parser = DiagnosticArgumentParser(description=__doc__)
     parser.add_argument("--db", required=True, type=Path)
     parser.add_argument("--sidecar", action="append", type=Path, default=[])
