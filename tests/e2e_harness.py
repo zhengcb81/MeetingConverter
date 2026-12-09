@@ -726,6 +726,13 @@ def _is_alive(pid: int) -> bool:
         os.kill(pid, 0)
     except OSError:
         return False
+    try:
+        with open(f"/proc/{pid}/status", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("State:"):
+                    return not line.split(":", 1)[1].strip().startswith("Z")
+    except OSError:
+        pass
     return True
 
 

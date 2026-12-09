@@ -72,7 +72,11 @@ def test_d6_output_paths_with_odd_characters_and_length(runtime, provider):
     odd_name = "会议 #1 100% 报告 (Q3)"
     recording = write_wav(runtime.root / "input" / f"{odd_name}.wav")
     plain_long_directory = (
-        runtime.root / ("输出" + "长" * 100) / ("目录" + "长" * 100)
+        runtime.root
+        / ("输出" + "长" * 60)
+        / ("目录" + "长" * 60)
+        / ("子层" + "长" * 60)
+        / ("终点" + "长" * 60)
     )
     assert len(str(plain_long_directory)) > 260
     assert not str(plain_long_directory).startswith("\\\\?\\")
