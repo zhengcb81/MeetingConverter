@@ -23,6 +23,8 @@ from ..feedback.local_diagnostics import (
     bootstrap_runtime,
     diagnosed_command,
     record_event,
+    record_failure,
+    report_bootstrap_failure,
 )
 from ..pipeline.company import (
     COMPANIES_FILE as COMPANIES_FILE,
@@ -214,7 +216,11 @@ def cmd_import_corr(args) -> int:
 
 @diagnosed_command("company-manager")
 def main() -> int:
-    bootstrap_runtime()
+    try:
+        bootstrap_runtime()
+    except Exception as error:
+        record_failure("initialize", error)
+        return report_bootstrap_failure(error)
     parser = DiagnosticArgumentParser(description="公司知识库管理工具")
     sub = parser.add_subparsers(dest="command")
 

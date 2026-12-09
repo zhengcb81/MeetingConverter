@@ -17,12 +17,16 @@
 
 from __future__ import annotations
 
+import json
 import re
+from contextlib import suppress
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional, Sequence
 
 from ..core.atomic_io import WrittenOutput, atomic_write_text
+from ..feedback.diagnostic_storage import append_jsonl
 from .formatter import fmt_ts
 
 #: 原文文件的头部分隔线：writer 写出的原文以它开头的那一段为准。
@@ -30,6 +34,9 @@ _HEADER_SEPARATOR = "=" * 60
 _TIMESTAMP_LINE = re.compile(r"^\[(\d+:\d{2}:\d{2}) -> (\d+:\d{2}:\d{2})\]$")
 _LANGUAGE_LINE = re.compile(r"^(.*?)\s*\(([0-9]+(?:\.[0-9]+)?)%\)$")
 _CLOCK_LINE = re.compile(r"^(\d+):([0-5][0-9]):([0-5][0-9])$")
+
+#: 译文断点台账的目录名：与产品文件同树，用点前缀让常规列举看不见它。
+_CHECKPOINT_DIRNAME = ".mc-translation"
 
 
 class OutputCountMismatchError(ValueError):
@@ -216,6 +223,71 @@ def _parse_block(block: str) -> LoadedParagraph:
                 text="\n".join(lines[1:]),
             )
     return LoadedParagraph(start=0.0, end=0.0, text=block)
+
+
+# ── 译文断点台账 ────────────────────────────────────────────────────────
+# 一段译文一旦付过费就必须留在盘上：进程被杀之后，冷恢复只补没有付过费
+# 的段落。台账逐段落追加（append + fsync），所以被强杀的运行最多丢掉
+# 最后一段，已写下的段落不会丢。
+
+
+def translation_checkpoint_path(output_dir: Path, stem: str) -> Path:
+    """One recording's translation ledger, kept beside the products."""
+    return Path(output_dir) / _CHECKPOINT_DIRNAME / f"{stem}.jsonl"
+
+
+def _paragraph_digest(text: str) -> str:
+    """The identity of one source paragraph: a resumed record must match it."""
+    return sha256(text.encode("utf-8")).hexdigest()
+
+
+def load_translation_checkpoint(path: Path, sources: Sequence[str]) -> Dict[int, str]:
+    """Read the paid translations whose source paragraph still matches.
+
+    A line a killed run left half-written is skipped instead of failing the
+    whole recovery: the ledger stays usable and only the paragraphs that
+    were never paid for are requested again.
+    """
+    completed: Dict[int, str] = {}
+    try:
+        raw = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return completed
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        index = record.get("index")
+        digest = record.get("digest")
+        translation = record.get("translation")
+        if not isinstance(index, int) or not isinstance(digest, str):
+            continue
+        if not isinstance(translation, str) or index < 0 or index >= len(sources):
+            continue
+        if digest != _paragraph_digest(sources[index]):
+            continue
+        completed[index] = translation
+    return completed
+
+
+def append_translation_checkpoint(path: Path, index: int, source: str, translation: str) -> None:
+    """Record one paid paragraph before the next request goes out."""
+    record = {"index": index, "digest": _paragraph_digest(source), "translation": translation}
+    line = (json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+    append_jsonl(Path(path), line)
+
+
+def clear_translation_checkpoint(path: Path) -> None:
+    """Drop the ledger once every paragraph is paid for and written out."""
+    path = Path(path)
+    for candidate in (path, path.with_name(path.name + ".lock")):
+        with suppress(OSError):
+            candidate.unlink()
 
 
 def _parse_language(value: str) -> tuple:

@@ -26,7 +26,11 @@ from ..pipeline.formatter import fmt_ts
 from ..pipeline.output import (
     LoadedOriginal,
     OriginalFormatError,
+    append_translation_checkpoint,
+    clear_translation_checkpoint,
     load_original,
+    load_translation_checkpoint,
+    translation_checkpoint_path,
     write_bilingual,
     write_original,
     write_translated,
@@ -148,6 +152,7 @@ def transcribe_one(
     original_file = output_dir / f"{stem}_原文.txt"
     translated_file = output_dir / f"{stem}_翻译.txt"
     bilingual_file = output_dir / f"{stem}_中英对照.txt"
+    checkpoint_file = translation_checkpoint_path(output_dir, stem)
 
     if translate_requested is None:
         translate_requested = translator_obj is not None
@@ -169,11 +174,15 @@ def transcribe_one(
 
     existing_original = (not force) and original_file.exists()
     # 已有原文但缺译文或对照：只补翻译，跳过 STT，不重付转写费用。
+    # 断点台账还在时同样续跑：上一轮被强杀，已付费的译文不能作废。
     resume_translation = (
         existing_original
         and translate_requested
         and translator_obj is not None
-        and not (translated_file.exists() and bilingual_file.exists())
+        and (
+            not (translated_file.exists() and bilingual_file.exists())
+            or checkpoint_file.exists()
+        )
     )
 
     if existing_original and not resume_translation:
@@ -263,41 +272,8 @@ def transcribe_one(
             metrics.duration = duration
             logger.info(f"转写完成: {len(paragraphs)} 段, {stt_timer.elapsed:.1f}秒")
 
-            # 翻译
-            translations = None
-            translation_failed = False
-            if translator_obj:
-                logger.info(
-                    f"\n翻译中 (DeepSeek {translator_obj.model}, "
-                    f"公司: {company_context.split(chr(10))[0] if company_context else '无'})"
-                )
-                feedback.set_stage(STAGE_TRANSLATION)
-                record_event("translation", "invoking", **identity)
-                trans_timer = Timer()
-                try:
-                    with trans_timer:
-                        try:
-                            with operation_scope(feedback.step_id, feedback.input_id):
-                                translations = translator_obj.translate_paragraphs(
-                                    [para.text for para in paragraphs],
-                                    company_context=company_context,
-                                    corrections=corrections,
-                                    progress_callback=lambda c, n: logger.info(f"  翻译: {c}/{n}"),
-                                )
-                        except TranslationError as e:
-                            message = f"翻译失败，跳过翻译文件: {type(e).__name__}"
-                            with operation_scope(feedback.step_id, feedback.input_id):
-                                record_failure("translation", e, notice=(logger, message))
-                            feedback.note_error(e)
-                            translations = None
-                            translation_failed = True
-                finally:
-                    metrics.translate_elapsed = trans_timer.elapsed
-                if translations is not None:
-                    record_event("translation", "completed", **identity)
-                    logger.info(f"翻译完成: {trans_timer.elapsed:.1f}秒")
-
-            # 输出
+            # 原文先落盘：转写已经付费，先把它写下来，翻译这一段被强杀时
+            # 冷恢复只需要补译文，不必再付一次转写。
             meta = {
                 "filename": audio_path.name,
                 "language": lang,
@@ -333,7 +309,65 @@ def transcribe_one(
                         feedback.note_writer_committed(ROLE_ORIGINAL, witness)
                         record_event("output", "committed", role=ROLE_ORIGINAL, **identity)
                         logger.info(f"  原文: {orig}")
+            finally:
+                metrics.output_elapsed = output_timer.elapsed
 
+            # 翻译
+            translations = None
+            translation_failed = False
+            paid_total = 0
+            if translator_obj:
+                logger.info(
+                    f"\n翻译中 (DeepSeek {translator_obj.model}, "
+                    f"公司: {company_context.split(chr(10))[0] if company_context else '无'})"
+                )
+                feedback.set_stage(STAGE_TRANSLATION)
+                record_event("translation", "invoking", **identity)
+                sources = [para.text for para in paragraphs]
+                # 台账里已经付过费的段落不再请求：冷恢复只补没付过的段落。
+                already_paid = load_translation_checkpoint(checkpoint_file, sources)
+                newly_paid = 0
+
+                def _record_paid(index: int, translation: str) -> None:
+                    nonlocal newly_paid
+                    append_translation_checkpoint(
+                        checkpoint_file, index, sources[index], translation
+                    )
+                    newly_paid += 1
+
+                trans_timer = Timer()
+                try:
+                    with trans_timer:
+                        try:
+                            with operation_scope(feedback.step_id, feedback.input_id):
+                                translations = translator_obj.translate_paragraphs(
+                                    sources,
+                                    company_context=company_context,
+                                    corrections=corrections,
+                                    progress_callback=lambda c, n: logger.info(f"  翻译: {c}/{n}"),
+                                    completed=already_paid,
+                                    on_completed=_record_paid,
+                                )
+                        except TranslationError as e:
+                            message = f"翻译失败，跳过翻译文件: {type(e).__name__}"
+                            with operation_scope(feedback.step_id, feedback.input_id):
+                                record_failure("translation", e, notice=(logger, message))
+                            feedback.note_error(e)
+                            translations = None
+                            translation_failed = True
+                finally:
+                    metrics.translate_elapsed = trans_timer.elapsed
+                paid_total = len(already_paid) + newly_paid
+                if translations is not None:
+                    record_event("translation", "completed", **identity)
+                    logger.info(f"翻译完成: {trans_timer.elapsed:.1f}秒")
+
+            # 输出
+            output_timer = Timer()
+            try:
+                with output_timer:
+                    feedback.set_stage(STAGE_OUTPUT)
+                    record_event("output", "writing", **identity)
                     if translations is None:
                         if translation_failed:
                             # 本轮没有产出译文与对照：旧件仍在，或根本没有。
@@ -369,10 +403,14 @@ def transcribe_one(
                         feedback.note_writer_committed(ROLE_BILINGUAL, witness)
                         record_event("output", "committed", role=ROLE_BILINGUAL, **identity)
                         logger.info(f"  对照: {bi}")
+                        if paid_total >= len(paragraphs):
+                            # 每一段都付过费且已经落盘：台账不再需要，
+                            # 删掉它，输出目录只剩产品文件。
+                            clear_translation_checkpoint(checkpoint_file)
             finally:
                 # writer 抛错时输出耗时照样记账：失败路径的步骤日志因此仍然
                 # 说得清这一轮做了什么。
-                metrics.output_elapsed = output_timer.elapsed
+                metrics.output_elapsed += output_timer.elapsed
 
         metrics.total_elapsed = total_timer.elapsed
         logger.info(f"性能: {metrics.summary()}")

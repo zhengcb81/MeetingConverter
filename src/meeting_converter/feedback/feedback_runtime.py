@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ..core.error_attribution import cause_types
-from ..core.exceptions import AudioProcessError
+from ..core.exceptions import AudioProcessError, ConfigError
 from ..core.paths import runtime_root
 
 ADAPTER_VERSION = "meeting-converter-feedback/1.1.0"
@@ -223,9 +223,41 @@ def default_state_root() -> Path:
     return runtime_root() / "output" / ".feedback"
 
 
+def _configured_destination(environ: Mapping[str, str], key: str) -> str:
+    """Read one configured diagnostic destination as a trimmed string."""
+    value = environ.get(key)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _is_usable_destination(value: str) -> bool:
+    """Report whether a configured destination can name a path at all.
+
+    A control character in a path is illegal on every platform this product
+    supports: Windows forbids it outright, and a diagnostic destination has no
+    business carrying one. Such a destination is illegal configuration, not a
+    temporarily unwritable one.
+    """
+    return not any(character < " " for character in value)
+
+
+def validate_feedback_environment(environ: Mapping[str, str]) -> None:
+    """Reject a diagnostic destination that no filesystem could ever accept.
+
+    A destination that is merely unwritable stays a degraded mode: the command
+    keeps its business result. A destination that cannot name a path is an
+    illegal environment value and must stop the command before any work.
+    """
+    for key in (FEEDBACK_STATE_ROOT_ENV, FEEDBACK_DIR_ENV, FEEDBACK_OUT_ENV):
+        value = _configured_destination(environ, key)
+        if value and not _is_usable_destination(value):
+            raise ConfigError(f"{key} 不是一个合法的路径")
+
+
 def resolve_state_root(environ: Mapping[str, str]) -> Path:
-    value = environ.get(FEEDBACK_STATE_ROOT_ENV)
-    return Path(value.strip()) if isinstance(value, str) and value.strip() else default_state_root()
+    value = _configured_destination(environ, FEEDBACK_STATE_ROOT_ENV)
+    if value and _is_usable_destination(value):
+        return Path(value)
+    return default_state_root()
 
 
 def _new_run_id() -> str:

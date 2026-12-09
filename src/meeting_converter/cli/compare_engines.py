@@ -9,7 +9,12 @@ from typing import Optional
 
 from ..core.config import load_config
 from ..engines.factory import create_engine
-from ..feedback.local_diagnostics import bootstrap_runtime, diagnosed_command, record_failure
+from ..feedback.local_diagnostics import (
+    bootstrap_runtime,
+    diagnosed_command,
+    record_failure,
+    report_bootstrap_failure,
+)
 
 
 def _warn(message: str) -> None:
@@ -109,7 +114,11 @@ def compare_engines(audio_path: str, language: Optional[str] = None) -> int:
 
 @diagnosed_command("compare-engines")
 def main():
-    bootstrap_runtime()
+    try:
+        bootstrap_runtime()
+    except Exception as error:
+        record_failure("initialize", error)
+        return report_bootstrap_failure(error)
     if len(sys.argv) < 2:
         _warn("用法: python compare_engines.py <音频文件> [语言]")
         sys.exit(1)

@@ -124,20 +124,35 @@ class Translator:
         return text.strip() if text else ""
 
     def translate_paragraphs(
-        self, paragraphs, company_context="", corrections=None, progress_callback=None
+        self,
+        paragraphs,
+        company_context="",
+        corrections=None,
+        progress_callback=None,
+        *,
+        completed=None,
+        on_completed=None,
     ):
         """逐段翻译。单段失败不再丢弃此前已付费的译文。
 
         失败段写入占位，译文段数因此始终与原文段数一致（下游 writer 的
         段数校验因此仍然成立）。
+
+        ``completed`` 里已有的段落不再向供应商请求：这些译文已经付过费，
+        冷恢复时不得重发。``on_completed`` 在每段成功之后立刻回报，调用方
+        据此把已付费的译文落到盘上，被强杀时最多只丢最后一段。
         """
         results = []
         total = len(paragraphs)
+        paid = completed or {}
         for i, para in enumerate(paragraphs):
             if progress_callback:
                 progress_callback(i + 1, total)
+            if i in paid:
+                results.append(paid[i])
+                continue
             try:
-                results.append(self.translate_paragraph(para, company_context, corrections))
+                translation = self.translate_paragraph(para, company_context, corrections)
             except Exception as exc:
                 results.append(TRANSLATION_FAILED_PLACEHOLDER)
                 record_failure(
@@ -145,6 +160,10 @@ class Translator:
                     exc,
                     notice=(logger, f"第 {i + 1}/{total} 段翻译失败: {type(exc).__name__}"),
                 )
+            else:
+                results.append(translation)
+                if on_completed is not None:
+                    on_completed(i, translation)
             if i < total - 1:
                 time.sleep(self.paragraph_delay)
         return results

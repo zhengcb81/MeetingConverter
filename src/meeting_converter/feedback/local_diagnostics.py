@@ -30,6 +30,7 @@ from ..feedback.feedback_runtime import (
     reset_run_identity,
     resolve_run_identity,
     resolve_state_root,
+    validate_feedback_environment,
 )
 
 _PACKAGE_ROOT = Path(__file__).resolve().parents[1]
@@ -116,7 +117,7 @@ def _paths(name: str) -> tuple[Path, ...]:
     explicit = []
     for key in (FEEDBACK_OUT_ENV, FEEDBACK_DIR_ENV):
         configured = env.get(key, "").strip()
-        if configured:
+        if configured and not any(character < " " for character in configured):
             path = Path(configured)
             explicit.append(path.parent if key == FEEDBACK_OUT_ENV else path)
     roots = [state, *explicit] if env.get(FEEDBACK_STATE_ROOT_ENV, "").strip() else explicit or [state]
@@ -260,8 +261,29 @@ def bootstrap_runtime(*, verbose: bool = False) -> logging.Logger:
 
     Every production entry point calls this: the standard logging then has one
     root package logger and one rotating file next to the diagnostic journal.
+    An illegal diagnostic destination stops the command right here: a command
+    that promised to keep diagnostics must not run without them.
     """
-    return configure_package_logging(verbose=verbose)
+    logger = configure_package_logging(verbose=verbose)
+    validate_feedback_environment(os.environ)
+    return logger
+
+
+def report_bootstrap_failure(error: BaseException) -> int:
+    """Fail closed when the diagnostic runtime cannot start.
+
+    The message names the failure category only: the offending value stays out
+    of the stream the caller reads. The rotating log keeps the same fact.
+    """
+    logging.getLogger(PACKAGE_LOGGER).warning(
+        "meeting-converter diagnostic_runtime_unavailable error_type=%s",
+        type(error).__name__,
+    )
+    if sys.stderr is not None:
+        with suppress(OSError, ValueError):
+            message = f"MeetingConverter 诊断环境不可用 ({type(error).__name__})"
+            print(redact_diagnostic(message), file=sys.stderr)
+    return 1
 
 
 @contextmanager

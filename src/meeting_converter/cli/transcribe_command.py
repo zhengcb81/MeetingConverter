@@ -20,11 +20,11 @@ from __future__ import annotations
 import json
 import logging
 import sys
-from pathlib import Path
 from typing import Optional
 
 from ..core.config import load_config, normalize_config
 from ..core.exceptions import ConfigError
+from ..core.paths import windows_long_path
 from ..engines.factory import create_engine
 from ..feedback.local_diagnostics import (
     DiagnosticArgumentParser,
@@ -175,7 +175,7 @@ def run_transcription(startup) -> int:
         )
         return 1
 
-    output_dir = Path(args.output)
+    output_dir = windows_long_path(args.output)
     try:
         output_dir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
