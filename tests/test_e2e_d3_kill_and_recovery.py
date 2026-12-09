@@ -22,6 +22,7 @@ from e2e_harness import (
     ProbeStub,
     checkpoint_file,
     hard_kill_tree,
+    is_pid_alive,
     read_checkpoint,
     read_products,
     write_config,
@@ -204,3 +205,10 @@ def test_d3_the_probe_timeout_is_a_structured_failure(runtime, provider, recordi
     assert any(row.get("error_type") == "AudioProcessError" for row in errors), errors
     refused = next(row for row in errors if row.get("error_type") == "AudioProcessError")
     assert (refused.get("process"), refused.get("process_step")) == ("ffprobe", "duration_probe")
+    # The timed-out probe process was really spawned and reaped (0 orphan grandchildren).
+    stub_pids = stub.recorded_pids()
+    assert stub_pids, "expected ProbeStub to record its real OS PID"
+    deadline = time.monotonic() + 5.0
+    while any(is_pid_alive(pid) for pid in stub_pids) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert [pid for pid in stub_pids if is_pid_alive(pid)] == []

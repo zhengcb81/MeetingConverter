@@ -8,6 +8,8 @@ must also leave no trace of the credentials it put on the wire.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from e2e_harness import (
     COMPANY_MODULE,
@@ -20,6 +22,7 @@ from e2e_harness import (
     write_wav,
 )
 
+from tools.anti_trick_gate_spec.compliance_redaction import REDACTION_VECTORS
 from tools.anti_trick_gate_spec.fixtures import (
     create_readonly_dir_blocker,
     remove_readonly_dir_blocker,
@@ -109,8 +112,16 @@ def test_d5_compare_failure_never_prints_a_report_or_returns_zero(runtime):
 
 
 def test_d5_no_credential_reaches_any_stream_or_file(runtime, provider, recording):
-    """The credentials are on the wire and nowhere else, even on failure."""
-    provider.fail_on_translation(2)
+    """The credentials and 32-class echoed vectors never leak to any stream or file."""
+    echoed_vectors = " | ".join(
+        [
+            *(vec.sample for vec in REDACTION_VECTORS),
+            f"api_key={synthetic_key('asr')}",
+            f"Authorization: Bearer {synthetic_key('translation')}",
+        ]
+    )
+    error_body = json.dumps({"error": {"message": echoed_vectors}}).encode("utf-8")
+    provider.fail_on_translation(2, error_body=error_body)
     result = runtime.run(
         TRANSCRIBE_MODULE,
         recording,
@@ -127,8 +138,30 @@ def test_d5_no_credential_reaches_any_stream_or_file(runtime, provider, recordin
         f"Bearer {synthetic_key('translation')}"
     )
 
+    # Non-vacuous check: the failure diagnostic was actually recorded across stderr,
+    # rotating log, and JSONL journal.
+    assert "TranslationError" in result.stderr
+    journal_path = runtime.state / "logs" / "transcribe.jsonl"
+    assert journal_path.exists()
+    journal_rows = [
+        json.loads(line)
+        for line in journal_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert any(row.get("phase") in {"error", "warning", "completed"} for row in journal_rows), (
+        journal_rows
+    )
+    log_files = [
+        item
+        for item in sorted((runtime.state / "logs").rglob("*"))
+        if item.is_file() and item.suffix == ".log"
+    ]
+    assert log_files, list((runtime.state / "logs").rglob("*"))
+    assert any("TranslationError" in item.read_text(encoding="utf-8", errors="ignore") for item in log_files)
+
     haystacks = [result.stdout, result.stderr, *(_every_text(runtime))]
     for secret in (synthetic_key("asr"), synthetic_key("translation")):
         assert all(secret not in text for text in haystacks), secret
-    # The failure notice on stderr names the class, never the provider body.
-    assert "TranslationError" in result.stderr
+    for vec in REDACTION_VECTORS:
+        for forbidden in vec.forbidden_substrings:
+            assert all(forbidden not in text for text in haystacks), (vec.vector_id, forbidden)

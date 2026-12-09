@@ -92,6 +92,7 @@ class LoopbackProvider:
         self._fault: Optional[str] = None
         self._hang_on_translation: Optional[int] = None
         self._fault_on_translation: Optional[tuple] = None
+        self._error_body: Optional[bytes] = None
         self._translation_seen = 0
         # The hang handler waits on this event instead of an unbounded
         # sleep: a thread left behind would keep calling time.sleep after
@@ -179,8 +180,10 @@ class LoopbackProvider:
         with self._lock:
             self._fault_on_translation = (number, mode)
 
-    def fail_on_translation(self, number: int) -> None:
+    def fail_on_translation(self, number: int, *, error_body: Optional[bytes] = None) -> None:
         """Refuse the n-th translation request with a server error."""
+        with self._lock:
+            self._error_body = error_body
         self.fault_on_translation(number, "status_500")
 
     # -- the request handling -----------------------------------------
@@ -251,7 +254,10 @@ class LoopbackProvider:
             _send_bytes(handler, 200, b'{"choices": [{"message": ')
             return
         if fault == "status_500":
-            _send_bytes(handler, 500, b'{"error": {"message": "upstream refused"}}')
+            with self._lock:
+                body = self._error_body or b'{"error": {"message": "upstream refused"}}'
+                self._error_body = None
+            _send_bytes(handler, 500, body)
             return
         content = self._transcript if kind == "asr" else f"译文::{source}"
         payload = json.dumps(
@@ -449,6 +455,14 @@ def write_wav(path: Path, *, frames: int = 16000) -> Path:
 _PROBE_SITECUSTOMIZE = """import os, sys, time
 
 if os.path.basename(sys.executable).lower() in ("ffprobe", "ffprobe.exe"):
+    pid_file = os.environ.get("MC_E2E_PROBE_PID_FILE")
+    if pid_file:
+        try:
+            with open(pid_file, "a", encoding="utf-8") as handle:
+                handle.write(f"{os.getpid()}\\n")
+                handle.flush()
+        except OSError:
+            pass
     mode = os.environ.get("MC_E2E_PROBE_MODE", "answer")
     try:
         sys.stdin.buffer.read()
@@ -493,8 +507,25 @@ class ProbeStub:
         return "ffprobe.exe" if os.name == "nt" else "ffprobe"
 
     @property
+    def pid_file(self) -> Path:
+        return self.directory / "probe.pids"
+
+    def recorded_pids(self) -> List[int]:
+        if not self.pid_file.exists():
+            return []
+        pids: List[int] = []
+        for line in self.pid_file.read_text(encoding="utf-8").splitlines():
+            text = line.strip()
+            if text.isdigit():
+                pids.append(int(text))
+        return pids
+
+    @property
     def env_extras(self) -> Dict[str, str]:
-        extra = {"MC_E2E_PROBE_MODE": self.mode}
+        extra = {
+            "MC_E2E_PROBE_MODE": self.mode,
+            "MC_E2E_PROBE_PID_FILE": str(self.pid_file),
+        }
         if os.name != "nt":
             extra["PYTHONHOME"] = str(Path(sys.executable).resolve().parent.parent)
         return extra
@@ -577,28 +608,41 @@ def _posix_children(parent: int) -> List[int]:
 
 
 def _win32_descendants(root_pid: int) -> Set[int]:
+    from ctypes import wintypes
+
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+    class _PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", ctypes.c_wchar * 260),
+        ]
+
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    kernel32.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+    kernel32.Process32FirstW.restype = wintypes.BOOL
+    kernel32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+    kernel32.Process32NextW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
     snapshot = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)
-    if snapshot == -1:
+    if not snapshot or snapshot == INVALID_HANDLE_VALUE:
         return set()
     found: Set[int] = set()
     try:
-        class _Entry(ctypes.Structure):
-            _fields_ = [
-                ("dwSize", ctypes.c_ulong),
-                ("cntUsage", ctypes.c_ulong),
-                ("th32ProcessID", ctypes.c_ulong),
-                ("th32DefaultHeapID", ctypes.c_size_t),
-                ("th32ModuleID", ctypes.c_ulong),
-                ("cntThreads", ctypes.c_ulong),
-                ("th32ParentProcessID", ctypes.c_ulong),
-                ("pcPriClassBase", ctypes.c_long),
-                ("dwFlags", ctypes.c_ulong),
-                ("szExeFile", ctypes.c_char * 260),
-            ]
-
-        entry = _Entry()
-        entry.dwSize = ctypes.sizeof(_Entry)
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
         parents: Dict[int, int] = {}
         if kernel32.Process32FirstW(snapshot, ctypes.byref(entry)):
             while True:
@@ -631,9 +675,22 @@ def hard_kill_tree(pid: int) -> Set[int]:
     return survivors
 
 
+def is_pid_alive(pid: int) -> bool:
+    """Report whether an operating-system process is still running."""
+    return _is_alive(pid)
+
+
 def _terminate(pid: int) -> None:
     if os.name == "nt":
+        from ctypes import wintypes
+
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.TerminateProcess.argtypes = [ctypes.c_void_p, wintypes.UINT]
+        kernel32.TerminateProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = wintypes.BOOL
         handle = kernel32.OpenProcess(0x0001, False, pid)
         if handle:
             try:
@@ -649,12 +706,20 @@ def _terminate(pid: int) -> None:
 
 def _is_alive(pid: int) -> bool:
     if os.name == "nt":
+        from ctypes import wintypes
+
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        handle = kernel32.OpenProcess(0x1000, False, pid)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        handle = kernel32.OpenProcess(0x100000, False, pid)
         if not handle:
             return False
         try:
-            return kernel32.WaitForSingleObject(handle, 0) == 0x00000102
+            return bool(kernel32.WaitForSingleObject(handle, 0) == 0x00000102)
         finally:
             kernel32.CloseHandle(handle)
     try:

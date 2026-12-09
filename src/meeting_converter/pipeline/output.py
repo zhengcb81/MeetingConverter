@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 from ..core.atomic_io import WrittenOutput, atomic_write_text
+from ..core.paths import windows_long_path
 from ..feedback.diagnostic_storage import append_jsonl
 from .formatter import fmt_ts
 
@@ -250,7 +251,7 @@ def load_translation_checkpoint(path: Path, sources: Sequence[str]) -> Dict[int,
     """
     completed: Dict[int, str] = {}
     try:
-        raw = Path(path).read_text(encoding="utf-8")
+        raw = windows_long_path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         return completed
     for line in raw.splitlines():
@@ -265,7 +266,7 @@ def load_translation_checkpoint(path: Path, sources: Sequence[str]) -> Dict[int,
         index = record.get("index")
         digest = record.get("digest")
         translation = record.get("translation")
-        if not isinstance(index, int) or not isinstance(digest, str):
+        if isinstance(index, bool) or not isinstance(index, int) or not isinstance(digest, str):
             continue
         if not isinstance(translation, str) or index < 0 or index >= len(sources):
             continue
@@ -284,8 +285,8 @@ def append_translation_checkpoint(path: Path, index: int, source: str, translati
 
 def clear_translation_checkpoint(path: Path) -> None:
     """Drop the ledger once every paragraph is paid for and written out."""
-    path = Path(path)
-    for candidate in (path, path.with_name(path.name + ".lock")):
+    target = windows_long_path(path)
+    for candidate in (target, target.with_name(target.name + ".lock")):
         with suppress(OSError):
             candidate.unlink()
 

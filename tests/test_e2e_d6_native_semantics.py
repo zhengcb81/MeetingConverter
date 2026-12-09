@@ -71,10 +71,17 @@ def test_d6_output_paths_with_odd_characters_and_length(runtime, provider):
     """``#``, ``%``, spaces and a directory past the length cap all reach the disk."""
     odd_name = "会议 #1 100% 报告 (Q3)"
     recording = write_wav(runtime.root / "input" / f"{odd_name}.wav")
-    long_directory = windows_long(runtime.root / ("输出" + "长" * 160))
+    plain_long_directory = (
+        runtime.root / ("输出" + "长" * 100) / ("目录" + "长" * 100)
+    )
+    assert len(str(plain_long_directory)) > 260
+    assert not str(plain_long_directory).startswith("\\\\?\\")
+    long_directory = windows_long(plain_long_directory)
     long_directory.mkdir(parents=True, exist_ok=True)
 
-    result = _run(runtime, provider, recording, long_directory)
+    # Pass the plain >260-char path string to --output so transcribe_command's
+    # windows_long_path(args.output) conversion is genuinely exercised.
+    result = _run(runtime, provider, recording, str(plain_long_directory))
 
     assert result.returncode == 0, (result.stdout, result.stderr)
     # What the user sees is exactly the three products; the hidden ledger
